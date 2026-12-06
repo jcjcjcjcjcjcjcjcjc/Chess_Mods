@@ -1,0 +1,222 @@
+"""Rule checks against the server's chess game, backed by python-chess."""
+
+import unittest
+
+import chess
+
+from chessapp.game import Game, GameError
+
+
+class Scripted:
+    def __init__(self, values):
+        self.values = list(values)
+
+    def choice(self, options):
+        pick = self.values.pop(0)
+        if pick not in options:
+            raise AssertionError((pick, options))
+        return pick
+
+
+def play(game, moves):
+    for src, dst, *rest in moves:
+        promotion = rest[0] if rest else None
+        game.move(game.seat_to_move(), src, dst, promotion)
+
+
+class RuleTests(unittest.TestCase):
+    def make(self, board=None, picks=("a", "b")):
+        return Game(board=board, rng=Scripted(list(picks)))
+
+    def test_castling_kingside_and_queenside(self):
+        game = self.make()
+        play(
+            game,
+            [
+                ("e2", "e4"),
+                ("e7", "e5"),
+                ("g1", "f3"),
+                ("b8", "c6"),
+                ("f1", "c4"),
+                ("g8", "f6"),
+                ("e1", "g1"),
+            ],
+        )
+        self.assertEqual(game.log[-1], "e1-g1")
+        self.assertEqual(game.board.piece_at(chess.G1).piece_type, chess.KING)
+        self.assertEqual(game.board.piece_at(chess.F1).piece_type, chess.ROOK)
+        self.assertIsNone(game.over)
+
+        queenside = self.make()
+        play(
+            queenside,
+            [
+                ("d2", "d4"),
+                ("d7", "d5"),
+                ("c1", "f4"),
+                ("c8", "f5"),
+                ("b1", "c3"),
+                ("b8", "c6"),
+                ("d1", "d2"),
+                ("d8", "d7"),
+                ("e1", "c1"),
+            ],
+        )
+        self.assertEqual(queenside.log[-1], "e1-c1")
+        self.assertEqual(queenside.board.piece_at(chess.C1).piece_type, chess.KING)
+        self.assertEqual(queenside.board.piece_at(chess.D1).piece_type, chess.ROOK)
+
+    def test_castling_through_check_is_rejected(self):
+        board = chess.Board("4k3/8/8/8/5r2/8/8/R3K2R w KQ - 0 1")
+        game = self.make(board)
+        before = game.board.fen()
+        with self.assertRaises(GameError):
+            game.move(game.seat_to_move(), "e1", "g1")
+        self.assertEqual(game.board.fen(), before)
+        self.assertEqual(game.log, [])
+        game.move(game.seat_to_move(), "e1", "c1")
+        self.assertEqual(game.log, ["e1-c1"])
+
+    def test_en_passant(self):
+        game = self.make()
+        play(
+            game,
+            [
+                ("e2", "e4"),
+                ("a7", "a6"),
+                ("e4", "e5"),
+                ("d7", "d5"),
+                ("e5", "d6"),
+            ],
+        )
+        self.assertEqual(game.log[-1], "e5-d6")
+        self.assertIsNone(game.board.piece_at(chess.parse_square("d5")))
+        pawn = game.board.piece_at(chess.parse_square("d6"))
+        self.assertIsNotNone(pawn)
+        self.assertEqual(pawn.piece_type, chess.PAWN)
+        self.assertEqual(pawn.color, chess.WHITE)
+
+    def test_promotion_suffix_and_rejection(self):
+        fen = "8/P7/8/4k3/8/4K3/8/8 w - - 0 1"
+        for piece, symbol in (("q", chess.QUEEN), ("r", chess.ROOK), ("b", chess.BISHOP), ("n", chess.KNIGHT)):
+            game = self.make(chess.Board(fen))
+            with self.assertRaises(GameError) as caught:
+                game.move(game.seat_to_move(), "a7", "a8")
+            self.assertIn("promotion", str(caught.exception).lower())
+            self.assertEqual(game.log, [])
+            self.assertEqual(game.board.piece_at(chess.A7).piece_type, chess.PAWN)
+
+            game.move(game.seat_to_move(), "a7", "a8", piece)
+            self.assertEqual(game.log, [f"a7-a8{piece}"])
+            promoted = game.board.piece_at(chess.A8)
+            self.assertEqual(promoted.piece_type, symbol)
+            self.assertEqual(promoted.color, chess.WHITE)
+
+    def test_check_and_checkmate(self):
+        game = self.make()
+        play(game, [("e2", "e4"), ("f7", "f6"), ("d1", "h5")])
+        self.assertIsNone(game.over)
+        self.assertTrue(game.board.is_check())
+        self.assertEqual(game.check_square(), "e8")
+
+        mate = self.make()
+        play(mate, [("f2", "f3"), ("e7", "e5"), ("g2", "g4"), ("d8", "h4")])
+        self.assertEqual(mate.over["reason"], "checkmate")
+        self.assertEqual(mate.over["winner"], "black")
+        self.assertEqual(mate.log[-1], "d8-h4")
+        self.assertEqual(mate.check_square(), "e1")
+        with self.assertRaises(GameError):
+            mate.move(mate.seat_to_move(), "e1", "f2")
+
+    def test_stalemate(self):
+        loaded = self.make(chess.Board("k7/2Q5/1K6/8/8/8/8/8 b - - 0 1"))
+        self.assertEqual(loaded.over["reason"], "stalemate")
+
+        game = self.make(chess.Board("k7/8/1K6/2Q5/8/8/8/8 w - - 0 1"))
+        self.assertIsNone(game.over)
+        game.move(game.seat_to_move(), "c5", "c7")
+        self.assertEqual(game.over["reason"], "stalemate")
+        self.assertIsNone(game.over["winner"])
+
+    def test_threefold_repetition(self):
+        game = self.make()
+        sequence = [
+            ("b1", "c3"),
+            ("b8", "c6"),
+            ("c3", "b1"),
+            ("c6", "b8"),
+            ("b1", "c3"),
+            ("b8", "c6"),
+            ("c3", "b1"),
+            ("c6", "b8"),
+        ]
+        for index, move in enumerate(sequence):
+            game.move(game.seat_to_move(), *move)
+            if index < len(sequence) - 1:
+                self.assertIsNone(game.over)
+        self.assertEqual(game.over["reason"], "threefold")
+
+    def test_fifty_move_rule(self):
+        game = self.make(chess.Board("4k3/8/8/8/3R4/8/8/4K3 w - - 99 60"))
+        self.assertIsNone(game.over)
+        game.move(game.seat_to_move(), "d4", "d5")
+        self.assertEqual(game.log, ["d4-d5"])
+        self.assertEqual(game.over["reason"], "fifty_move")
+        self.assertTrue(game.board.is_fifty_moves() or game.board.halfmove_clock >= 100)
+
+    def test_insufficient_material(self):
+        game = self.make(chess.Board("4k3/8/8/8/8/8/4p3/4K3 w - - 0 1"))
+        self.assertIsNone(game.over)
+        game.move(game.seat_to_move(), "e1", "e2")
+        self.assertEqual(game.board.piece_at(chess.E2).piece_type, chess.KING)
+        self.assertEqual(game.over["reason"], "insufficient_material")
+
+        lone = self.make(chess.Board("8/8/8/4k3/8/4K3/8/8 w - - 0 1"))
+        self.assertEqual(lone.over["reason"], "insufficient_material")
+
+    def test_pin_and_illegal_move_rejected(self):
+        game = self.make(chess.Board("4r3/8/8/8/8/8/4B3/4K3 w - - 0 1"))
+        before = game.board.fen()
+        with self.assertRaises(GameError):
+            game.move(game.seat_to_move(), "e2", "a6")
+        self.assertEqual(game.board.fen(), before)
+
+        start = self.make()
+        with self.assertRaises(GameError):
+            start.move(start.seat_to_move(), "e2", "e5")
+        self.assertEqual(start.log, [])
+        wrong = start.other_seat(start.seat_to_move())
+        with self.assertRaisesRegex(GameError, "turn"):
+            start.move(wrong, "e7", "e5")
+
+    def test_draw_resign_and_restart(self):
+        game = self.make(picks=("a", "b"))
+        self.assertEqual(game.white_seat, "a")
+        game.offer_draw("a")
+        game.move(game.seat_to_move(), "e2", "e4")
+        self.assertIsNone(game.draw_offer_seat)
+
+        game.offer_draw("b")
+        game.decline_draw("a")
+        self.assertIsNone(game.draw_offer_seat)
+        self.assertIsNone(game.over)
+
+        game.offer_draw("a")
+        game.accept_draw("b")
+        self.assertEqual(game.over["reason"], "agreement")
+
+        game.restart()
+        self.assertEqual(game.white_seat, "b")
+        self.assertEqual(game.log, [])
+        self.assertIsNone(game.over)
+        self.assertEqual(game.board.fen(), chess.STARTING_FEN)
+
+        game.resign("b")
+        self.assertEqual(game.color_of("b"), "white")
+        self.assertEqual(game.over["reason"], "resign")
+        self.assertEqual(game.over["winner"], "black")
+        self.assertEqual(game.over["resigned"], "white")
+
+
+if __name__ == "__main__":
+    unittest.main()

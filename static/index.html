@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chess</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="home">
+    <p class="eyebrow">Two players, one link</p>
+    <h1>Chess</h1>
+    <p class="lede">Create a room and send the link to a friend. The next person to open it plays. Anyone after that watches the board and the moves.</p>
+    <button class="primary" id="create" type="button">Create a room</button>
+    <form id="join" class="join">
+      <label for="join-code">Have a code?</label>
+      <div class="join-row">
+        <input id="join-code" name="code" maxlength="6" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="k7nq2p" inputmode="text">
+        <button type="submit">Open</button>
+      </div>
+    </form>
+    <p class="fine" id="home-note">No accounts. Untimed. Standard rules, checked on the server.</p>
+    <p class="error" id="home-error" role="status"></p>
+  </main>
+  <script src="/static/home.js"></script>
+</body>
+</html>

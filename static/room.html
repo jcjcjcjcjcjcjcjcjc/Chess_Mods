@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chess room</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <a class="brand" href="/">Chess</a>
+      <div class="share">
+        <p class="share-label">Room code</p>
+        <p class="code" id="code"></p>
+        <div class="link-row">
+          <input id="link" readonly aria-label="Room link">
+          <button id="copy" type="button">Copy link</button>
+        </div>
+        <p class="share-hint">Send this link. The next person to open it plays. Later arrivals watch.</p>
+      </div>
+    </header>
+    <p class="role" id="role">Connecting…</p>
+    <p class="status" id="status"></p>
+    <div class="layout">
+      <div class="board-frame">
+        <div id="board" class="board" aria-label="Chess board"></div>
+      </div>
+      <aside class="side">
+        <div class="actions" id="actions"></div>
+        <p class="draw-note" id="draw-note"></p>
+        <h2>Moves</h2>
+        <p class="empty-log" id="empty-log">The move list for this game will show up here.</p>
+        <ol class="log" id="log"></ol>
+      </aside>
+    </div>
+  </div>
+  <div id="promo" class="modal" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="promo-title">
+      <h2 id="promo-title">Promote to</h2>
+      <div class="promo-pieces" id="promo-pieces"></div>
+      <button type="button" id="promo-cancel">Cancel</button>
+    </div>
+  </div>
+  <div id="toast" class="toast" hidden role="status"></div>
+  <script src="/static/pieces.js"></script>
+  <script src="/static/game.js"></script>
+</body>
+</html>

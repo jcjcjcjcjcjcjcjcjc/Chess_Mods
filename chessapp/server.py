@@ -1,0 +1,164 @@
+"""HTTP and websocket server for public chess rooms."""
+
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from pathlib import Path
+
+from aiohttp import web
+
+from chessapp.rooms import RoomFull, RoomStore
+
+ROOT = Path(__file__).resolve().parent.parent
+STATIC = ROOT / "static"
+COOKIE = "chess_player"
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8000
+CSP = (
+    "default-src 'self'; "
+    "img-src 'self'; "
+    "style-src 'self'; "
+    "script-src 'self'; "
+    "connect-src 'self'; "
+    "base-uri 'none'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+def parse_pid(value: str | None) -> str | None:
+    if not value:
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def request_is_https(request: web.Request) -> bool:
+    if request.scheme == "https":
+        return True
+    forwarded = request.headers.get("X-Forwarded-Proto", "")
+    return forwarded.split(",")[0].strip().lower() == "https"
+
+
+def ensure_player_cookie(request: web.Request, response: web.StreamResponse) -> str:
+    pid = parse_pid(request.cookies.get(COOKIE))
+    if pid is None:
+        pid = str(uuid.uuid4())
+        response.set_cookie(
+            COOKIE,
+            pid,
+            max_age=60 * 60 * 24 * 400,
+            httponly=True,
+            samesite="Lax",
+            secure=request_is_https(request),
+            path="/",
+        )
+    return pid
+
+
+@web.middleware
+async def security_headers(request: web.Request, handler):
+    response = await handler(request)
+    if isinstance(response, web.WebSocketResponse) or getattr(response, "prepared", False):
+        return response
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Content-Security-Policy"] = CSP
+    return response
+
+
+ROOMS = web.AppKey("rooms", RoomStore)
+
+
+def create_app(store: RoomStore | None = None) -> web.Application:
+    app = web.Application(middlewares=[security_headers])
+    app[ROOMS] = store or RoomStore()
+    app.router.add_get("/", home)
+    app.router.add_post("/api/rooms", create_room)
+    app.router.add_get(r"/room/{code:[a-z0-9]{6}}", room_page)
+    app.router.add_get(r"/ws/{code:[a-z0-9]{6}}", websocket)
+    app.router.add_get("/favicon.ico", favicon)
+    app.router.add_static("/static/", STATIC, show_index=False)
+    return app
+
+
+async def favicon(_request: web.Request) -> web.Response:
+    return web.Response(status=204)
+
+
+async def home(request: web.Request) -> web.StreamResponse:
+    response = web.FileResponse(STATIC / "index.html")
+    ensure_player_cookie(request, response)
+    return response
+
+
+async def create_room(request: web.Request) -> web.StreamResponse:
+    if request.content_type != "application/json":
+        raise web.HTTPUnsupportedMediaType(text="Expected application/json")
+    try:
+        await request.json()
+    except json.JSONDecodeError:
+        raise web.HTTPBadRequest(text="Expected JSON") from None
+    try:
+        room = request.app[ROOMS].create()
+    except RoomFull:
+        return web.json_response({"error": "Too many rooms."}, status=503)
+    return web.json_response({"code": room.code, "path": f"/room/{room.code}"})
+
+
+async def room_page(request: web.Request) -> web.StreamResponse:
+    code = request.match_info["code"]
+    if request.app[ROOMS].get(code) is None:
+        return web.FileResponse(STATIC / "missing.html", status=404)
+    response = web.FileResponse(STATIC / "room.html")
+    ensure_player_cookie(request, response)
+    return response
+
+
+async def websocket(request: web.Request) -> web.StreamResponse:
+    code = request.match_info["code"]
+    room = request.app[ROOMS].get(code)
+    if room is None:
+        raise web.HTTPNotFound(text="Room not found")
+    pid = parse_pid(request.cookies.get(COOKIE))
+    ws = web.WebSocketResponse(heartbeat=20, max_msg_size=4096)
+    await ws.prepare(request)
+    if pid is None:
+        await ws.send_json({"type": "error", "message": "Refresh the page to join."})
+        await ws.close()
+        return ws
+    attached = await room.attach(pid, ws)
+    if not attached:
+        return ws
+    try:
+        async for msg in ws:
+            if msg.type != web.WSMsgType.TEXT:
+                continue
+            if len(msg.data) > 2000:
+                await ws.send_json({"type": "error", "message": "Bad message."})
+                continue
+            try:
+                data = json.loads(msg.data)
+            except json.JSONDecodeError:
+                await ws.send_json({"type": "error", "message": "Bad message."})
+                continue
+            await room.handle(pid, ws, data)
+    finally:
+        await room.detach(pid, ws)
+    return ws
+
+
+def main() -> None:
+    host = os.environ.get("HOST", DEFAULT_HOST)
+    port = int(os.environ.get("PORT", str(DEFAULT_PORT)))
+    print(f"Local development: http://127.0.0.1:{port}")
+    print("Publish this app to share room links on any network.")
+    web.run_app(create_app(), host=host, port=port, print=None)
+
+
+if __name__ == "__main__":
+    main()
