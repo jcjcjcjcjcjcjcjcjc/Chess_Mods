@@ -1,0 +1,244 @@
+"""In-memory rooms. The first two people play; everyone else watches."""
+
+from __future__ import annotations
+
+import asyncio
+import secrets
+from typing import Any
+
+from aiohttp import web
+
+from chessapp.game import Game, GameError, describe
+
+ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
+CODE_LENGTH = 6
+MAX_ROOMS = 400
+MAX_CONNECTIONS = 40
+
+
+class RoomFull(Exception):
+    pass
+
+
+class RoomStore:
+    def __init__(self) -> None:
+        self.rooms: dict[str, Room] = {}
+        self.order: list[str] = []
+
+    def create(self) -> Room:
+        self._evict()
+        if len(self.rooms) >= MAX_ROOMS:
+            raise RoomFull()
+        for _ in range(32):
+            code = "".join(secrets.choice(ALPHABET) for _ in range(CODE_LENGTH))
+            if code not in self.rooms:
+                room = Room(code)
+                self.rooms[code] = room
+                self.order.append(code)
+                return room
+        raise RoomFull()
+
+    def get(self, code: str) -> Room | None:
+        return self.rooms.get(code)
+
+    def _evict(self) -> None:
+        if len(self.rooms) < MAX_ROOMS:
+            return
+        for code in list(self.order):
+            room = self.rooms.get(code)
+            if room and room.connection_count() == 0:
+                self.rooms.pop(code, None)
+                self.order.remove(code)
+                if len(self.rooms) < MAX_ROOMS:
+                    return
+
+
+class Room:
+    def __init__(self, code: str):
+        self.code = code
+        self.game = Game()
+        self.seats: dict[str, str | None] = {"a": None, "b": None}
+        self.connections: dict[str, set[web.WebSocketResponse]] = {}
+        self.lock = asyncio.Lock()
+
+    def connection_count(self) -> int:
+        return sum(len(socks) for socks in self.connections.values())
+
+    def seat_of(self, pid: str) -> str | None:
+        for seat, holder in self.seats.items():
+            if holder == pid:
+                return seat
+        return None
+
+    def claim(self, pid: str) -> str | None:
+        existing = self.seat_of(pid)
+        if existing:
+            return existing
+        for seat in ("a", "b"):
+            if self.seats[seat] is None:
+                self.seats[seat] = pid
+                return seat
+        return None
+
+    def both_seated(self) -> bool:
+        return self.seats["a"] is not None and self.seats["b"] is not None
+
+    def spectator_count(self) -> int:
+        return sum(
+            1
+            for pid, socks in self.connections.items()
+            if socks and self.seat_of(pid) is None
+        )
+
+    async def attach(self, pid: str, ws: web.WebSocketResponse) -> bool:
+        async with self.lock:
+            if self.connection_count() >= MAX_CONNECTIONS:
+                await ws.send_json({"type": "error", "message": "This room is full."})
+                await ws.close()
+                return False
+            self.claim(pid)
+            self.connections.setdefault(pid, set()).add(ws)
+            await self._broadcast_locked()
+            return True
+
+    async def detach(self, pid: str, ws: web.WebSocketResponse) -> None:
+        async with self.lock:
+            socks = self.connections.get(pid)
+            if not socks or ws not in socks:
+                return
+            socks.discard(ws)
+            if not socks:
+                self.connections.pop(pid, None)
+            await self._broadcast_locked()
+
+    async def handle(self, pid: str, ws: web.WebSocketResponse, data: Any) -> None:
+        async with self.lock:
+            if not isinstance(data, dict):
+                await ws.send_json({"type": "error", "message": "Bad message."})
+                return
+            try:
+                self.apply(pid, data)
+            except GameError as err:
+                await ws.send_json({"type": "error", "message": str(err)})
+                return
+            await self._broadcast_locked()
+
+    def apply(self, pid: str, data: dict) -> None:
+        kind = data.get("type")
+        seat = self.seat_of(pid)
+        if kind == "move":
+            self._require_player(seat)
+            promotion = data.get("promotion")
+            self.game.move(seat, str(data.get("from", "")), str(data.get("to", "")), promotion)
+            return
+        if kind == "resign":
+            self._require_player(seat)
+            self.game.resign(seat)  # type: ignore[arg-type]
+            return
+        if kind == "offer_draw":
+            self._require_player(seat)
+            self.game.offer_draw(seat)  # type: ignore[arg-type]
+            return
+        if kind == "accept_draw":
+            self._require_player(seat)
+            self.game.accept_draw(seat)  # type: ignore[arg-type]
+            return
+        if kind == "decline_draw":
+            self._require_player(seat)
+            self.game.decline_draw(seat)  # type: ignore[arg-type]
+            return
+        if kind == "restart":
+            if seat is None:
+                raise GameError("Spectators can only watch.")
+            if not self.game.over:
+                raise GameError("Restart is available when the game is over.")
+            self.game.restart()
+            return
+        raise GameError("Unknown action.")
+
+    def _require_player(self, seat: str | None) -> None:
+        if seat is None:
+            raise GameError("Spectators can only watch.")
+        if not self.both_seated():
+            raise GameError("Waiting for an opponent.")
+        if self.game.over:
+            raise GameError("The game is over.")
+
+    def status_text(self) -> str:
+        game = self.game
+        if game.over:
+            return describe(game.over)
+        if not self.both_seated():
+            return "Waiting for an opponent. Share this room link."
+        turn = game.turn_color().capitalize()
+        if game.check_square():
+            return f"{turn} is in check."
+        return f"{turn} to move."
+
+    def view(self, pid: str) -> dict:
+        seat = self.seat_of(pid)
+        game = self.game
+        your_color = game.color_of(seat) if seat else None
+        both = self.both_seated()
+        over = game.over
+        your_turn = bool(seat and both and not over and game.seat_to_move() == seat)
+        if not game.draw_offer_seat or over:
+            draw: str | None = None
+        elif seat is None:
+            draw = game.color_of(game.draw_offer_seat)
+        elif game.draw_offer_seat == seat:
+            draw = "you"
+        else:
+            draw = "opponent"
+        check_sq = game.check_square()
+        return {
+            "type": "state",
+            "code": self.code,
+            "role": "player" if seat else "spectator",
+            "yourColor": your_color,
+            "orientation": your_color or "white",
+            "yourTurn": your_turn,
+            "bothSeated": both,
+            "spectatorCount": self.spectator_count(),
+            "fen": game.board.fen(),
+            "turn": game.turn_color(),
+            "moves": list(game.log),
+            "lastMove": game.last_move(),
+            "inCheck": check_sq is not None,
+            "checkSquare": check_sq,
+            "over": None
+            if not over
+            else {
+                "reason": over["reason"],
+                "winner": over["winner"],
+                "text": describe(over),
+            },
+            "drawOffer": draw,
+            "legal": game.legal_map() if your_turn else {},
+            "status": self.status_text(),
+            "actions": {
+                "move": your_turn,
+                "resign": bool(seat and both and not over),
+                "offerDraw": bool(seat and both and not over and game.draw_offer_seat is None),
+                "answerDraw": bool(
+                    seat and both and not over and game.draw_offer_seat not in (None, seat)
+                ),
+                "restart": bool(seat and over),
+            },
+        }
+
+    async def _broadcast_locked(self) -> None:
+        stale: list[tuple[str, web.WebSocketResponse]] = []
+        for pid, socks in list(self.connections.items()):
+            payload = self.view(pid)
+            for ws in list(socks):
+                try:
+                    await ws.send_json(payload)
+                except (ConnectionResetError, RuntimeError):
+                    stale.append((pid, ws))
+        for pid, ws in stale:
+            socks = self.connections.get(pid)
+            if socks is not None:
+                socks.discard(ws)
+                if not socks:
+                    self.connections.pop(pid, None)

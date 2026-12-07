@@ -1,0 +1,129 @@
+"""Smoke test: creating a room returns a join path, and seats behave."""
+
+import asyncio
+import unittest
+import uuid
+
+from aiohttp.test_utils import TestClient, TestServer
+
+from chessapp.server import create_app
+
+
+class ServerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.client = TestClient(TestServer(create_app()))
+        await self.client.start_server()
+
+    async def asyncTearDown(self):
+        await self.client.close()
+
+    async def test_create_room_returns_join_path(self):
+        response = await self.client.post(
+            "/api/rooms",
+            json={},
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(response.status, 200)
+        body = await response.json()
+        self.assertEqual(len(body["code"]), 6)
+        self.assertEqual(body["path"], f"/room/{body['code']}")
+        self.assertTrue(body["path"].startswith("/room/"))
+
+        page = await self.client.get(body["path"])
+        self.assertEqual(page.status, 200)
+        html = await page.text()
+        self.assertIn('id="board"', html)
+        self.assertIn(body["code"], body["path"])
+
+        missing = await self.client.get("/room/000000")
+        self.assertEqual(missing.status, 404)
+
+    async def test_players_spectators_and_a_move(self):
+        created = await self.client.post("/api/rooms", json={})
+        code = (await created.json())["code"]
+        sockets = []
+
+        async def connect():
+            pid = str(uuid.uuid4())
+            ws = await self.client.ws_connect(
+                f"/ws/{code}",
+                headers={"Cookie": f"chess_player={pid}"},
+            )
+            state = await ws.receive_json()
+            sockets.append(ws)
+            return state
+
+        async def latest(ws, state):
+            while True:
+                try:
+                    message = await asyncio.wait_for(ws.receive_json(), timeout=0.25)
+                except TimeoutError:
+                    return state
+                if message["type"] == "state":
+                    state = message
+
+        state_a = await connect()
+        state_b = await connect()
+        state_c = await connect()
+        state_a = await latest(sockets[0], state_a)
+        state_b = await latest(sockets[1], state_b)
+        state_c = await latest(sockets[2], state_c)
+        ws_c = sockets[2]
+
+        self.assertEqual(state_a["type"], "state")
+        self.assertEqual(state_a["role"], "player")
+        self.assertEqual(state_b["role"], "player")
+        self.assertNotEqual(state_a["yourColor"], state_b["yourColor"])
+        self.assertEqual(state_c["role"], "spectator")
+        self.assertIsNone(state_c["yourColor"])
+        self.assertEqual(state_c["orientation"], "white")
+        self.assertFalse(state_c["actions"]["move"])
+        self.assertFalse(state_c["actions"]["resign"])
+        self.assertFalse(state_c["actions"]["offerDraw"])
+        self.assertFalse(state_c["actions"]["restart"])
+
+        await ws_c.send_json({"type": "resign"})
+        spectator_error = await ws_c.receive_json()
+        self.assertEqual(spectator_error["type"], "error")
+        self.assertIn("Spectators", spectator_error["message"])
+
+        mover = sockets[0] if state_a["yourTurn"] else sockets[1]
+        self.assertTrue(state_a["yourTurn"] or state_b["yourTurn"])
+        await mover.send_json({"type": "move", "from": "e2", "to": "e4"})
+        moved = await mover.receive_json()
+        self.assertEqual(moved["type"], "state")
+        self.assertEqual(moved["moves"], ["e2-e4"])
+        self.assertEqual(moved["lastMove"], {"from": "e2", "to": "e4"})
+
+        await mover.send_json({"type": "restart"})
+        blocked = await mover.receive_json()
+        self.assertEqual(blocked["type"], "error")
+
+        await mover.send_json({"type": "resign"})
+        resigned = await mover.receive_json()
+        self.assertEqual(resigned["over"]["reason"], "resign")
+        self.assertTrue(resigned["actions"]["restart"])
+        self.assertFalse(resigned["actions"]["move"])
+
+        await ws_c.send_json({"type": "restart"})
+        still_watching = None
+        for _ in range(6):
+            message = await asyncio.wait_for(ws_c.receive_json(), timeout=2)
+            if message["type"] == "error":
+                still_watching = message
+                break
+        self.assertIsNotNone(still_watching)
+        self.assertIn("Spectators", still_watching["message"])
+
+        await mover.send_json({"type": "restart"})
+        restarted = await mover.receive_json()
+        self.assertIsNone(restarted["over"])
+        self.assertEqual(restarted["moves"], [])
+        self.assertIn(restarted["yourColor"], ("white", "black"))
+
+        for ws in sockets:
+            await ws.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
