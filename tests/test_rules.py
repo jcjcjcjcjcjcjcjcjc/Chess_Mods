@@ -208,6 +208,7 @@ class RuleTests(unittest.TestCase):
         game.restart()
         self.assertEqual(game.white_seat, "b")
         self.assertEqual(game.log, [])
+        self.assertEqual(game.captured(), {"white": [], "black": []})
         self.assertIsNone(game.over)
         self.assertEqual(game.board.fen(), chess.STARTING_FEN)
 
@@ -216,6 +217,26 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(game.over["reason"], "resign")
         self.assertEqual(game.over["winner"], "black")
         self.assertEqual(game.over["resigned"], "white")
+
+    def test_captured_pieces_follow_takes_and_clear_on_restart(self):
+        game = self.make()
+        self.assertEqual(game.captured(), {"white": [], "black": []})
+        play(game, [("e2", "e4"), ("d7", "d5"), ("e4", "d5"), ("d8", "d5")])
+        self.assertEqual(game.captured(), {"white": ["p"], "black": ["p"]})
+
+        passant = self.make()
+        play(passant, [("e2", "e4"), ("a7", "a6"), ("e4", "e5"), ("d7", "d5"), ("e5", "d6")])
+        self.assertEqual(passant.captured(), {"white": ["p"], "black": []})
+
+        fen = "1p6/P7/8/4k3/8/4K3/8/8 w - - 0 1"
+        promo = self.make(chess.Board(fen))
+        promo.move(promo.seat_to_move(), "a7", "b8", "q")
+        self.assertEqual(promo.captured()["white"], ["p"])
+        self.assertEqual(promo.board.piece_at(chess.B8).piece_type, chess.QUEEN)
+
+        game.restart()
+        self.assertEqual(game.captured(), {"white": [], "black": []})
+        self.assertEqual(game.log, [])
 
 
 if __name__ == "__main__":

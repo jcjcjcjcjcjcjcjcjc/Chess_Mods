@@ -94,6 +94,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         moved = await mover.receive_json()
         self.assertEqual(moved["type"], "state")
         self.assertEqual(moved["moves"], ["e2-e4"])
+        self.assertEqual(moved["captured"], {"white": [], "black": []})
         self.assertEqual(moved["lastMove"], {"from": "e2", "to": "e4"})
 
         await mover.send_json({"type": "restart"})
@@ -120,6 +121,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         restarted = await mover.receive_json()
         self.assertIsNone(restarted["over"])
         self.assertEqual(restarted["moves"], [])
+        self.assertEqual(restarted["captured"], {"white": [], "black": []})
         self.assertIn(restarted["yourColor"], ("white", "black"))
 
         for ws in sockets:

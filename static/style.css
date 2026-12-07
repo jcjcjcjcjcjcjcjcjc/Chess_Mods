@@ -380,8 +380,51 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 }
 
 .side h2 {
-  margin: 0.8rem 0 0.4rem;
+  margin: 0;
   font-size: 1.25rem;
+}
+
+.moves-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  margin: 0.8rem 0 0.4rem;
+  min-width: 0;
+}
+
+.captured {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.captured-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.05rem 0.15rem;
+  min-width: 0;
+}
+
+.captured-row .who {
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-right: 0.2rem;
+}
+
+.captured-row .cap {
+  font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "DejaVu Sans", "Apple Symbols", sans-serif;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.captured-row .none {
+  color: var(--muted);
 }
 
 .actions {
