@@ -20,9 +20,13 @@
 
 * { box-sizing: border-box; }
 
+html { overflow-x: clip; }
+
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: clip;
   background:
     radial-gradient(ellipse at top, rgba(255, 252, 245, 0.7), transparent 55%),
     var(--page);
@@ -56,7 +60,11 @@ a:focus-visible {
 .home {
   max-width: 38rem;
   margin: 0 auto;
-  padding: 12vh 1.5rem 4rem;
+  padding:
+    max(12vh, env(safe-area-inset-top))
+    max(1.5rem, env(safe-area-inset-right))
+    max(4rem, env(safe-area-inset-bottom))
+    max(1.5rem, env(safe-area-inset-left));
 }
 
 .eyebrow {
@@ -69,9 +77,10 @@ a:focus-visible {
 
 .home h1 {
   margin: 0;
-  font-size: clamp(4.2rem, 12vw, 6.5rem);
+  font-size: clamp(3.1rem, 16vw, 6.5rem);
   line-height: 0.9;
   letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
 }
 
 .lede {
@@ -110,6 +119,7 @@ a:focus-visible {
 
 .join-row, .link-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
 }
 
@@ -123,8 +133,9 @@ input {
 }
 
 .join-row input {
-  width: 9rem;
+  width: min(9rem, 100%);
   letter-spacing: 0.12em;
+  font-size: 1rem;
 }
 
 .link-row input {
@@ -145,7 +156,11 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 .app {
   max-width: 1100px;
   margin: 0 auto;
-  padding: 1.25rem 1rem 3rem;
+  padding:
+    max(1.25rem, env(safe-area-inset-top))
+    max(1rem, env(safe-area-inset-right))
+    max(3rem, env(safe-area-inset-bottom))
+    max(1rem, env(safe-area-inset-left));
 }
 
 .top {
@@ -154,6 +169,7 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
   gap: 1.5rem;
   align-items: flex-start;
   margin-bottom: 0.8rem;
+  min-width: 0;
 }
 
 .brand {
@@ -163,14 +179,23 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
   letter-spacing: -0.03em;
 }
 
-.share { flex: 1; max-width: 36rem; }
+.share {
+  flex: 1;
+  max-width: 36rem;
+  min-width: 0;
+}
 
-.share-label, .share-hint { margin: 0; font-size: 0.92rem; }
+.share-label, .share-hint {
+  margin: 0;
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+}
 
 .code {
   margin: 0.1rem 0 0.45rem;
-  font-size: 1.8rem;
-  letter-spacing: 0.22em;
+  font-size: clamp(1.7rem, 9vw, 1.8rem);
+  letter-spacing: 0.18em;
+  padding-right: 0.18em;
 }
 
 .role, .status {
@@ -181,8 +206,9 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 
 .status {
   font-family: Palatino, "Iowan Old Style", Georgia, serif;
-  font-size: 1.45rem;
+  font-size: clamp(1.2rem, 4.5vw, 1.45rem);
   min-height: 1.4em;
+  overflow-wrap: anywhere;
 }
 
 .status.check { color: var(--check); }
@@ -190,29 +216,46 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 
 .layout {
   display: grid;
-  grid-template-columns: auto minmax(240px, 320px);
+  grid-template-columns: minmax(0, calc(8 * 72px + 24px)) minmax(220px, 320px);
   gap: 1.5rem;
   align-items: start;
   justify-content: center;
   margin-top: 0.8rem;
+  min-width: 0;
 }
 
 .board-frame {
+  --pad: 12px;
   background: #243028;
-  padding: 12px;
+  padding: var(--pad);
   border-radius: 12px;
   box-shadow: var(--shadow);
+  width: calc(8 * 72px + 2 * var(--pad));
+  max-width: 100%;
+  min-width: 0;
+  margin-inline: auto;
+  container-type: inline-size;
 }
 
 .board {
-  --sq: min(10.5vw, 72px);
+  --sq: min(72px, calc((100vw - 4rem) / 8));
+  width: min(100%, calc(var(--sq) * 8));
+  margin-inline: auto;
+  aspect-ratio: 1;
   display: grid;
-  grid-template-columns: repeat(8, var(--sq));
-  grid-template-rows: repeat(8, var(--sq));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(8, minmax(0, 1fr));
   touch-action: none;
   user-select: none;
   border-radius: 4px;
   overflow: hidden;
+}
+
+@supports (width: 1cqi) {
+  .board {
+    --sq: calc(100cqi / 8);
+    width: 100%;
+  }
 }
 
 .board.live .sq { cursor: grab; }
@@ -333,6 +376,7 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
   border-radius: 14px;
   padding: 1rem 1rem 1.2rem;
   min-height: 16rem;
+  min-width: 0;
 }
 
 .side h2 {
@@ -340,9 +384,15 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
   font-size: 1.25rem;
 }
 
-.actions, .promo-pieces {
+.actions {
   display: flex;
   flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.promo-pieces {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.45rem;
 }
 
@@ -393,31 +443,44 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 .dialog h2 { margin: 0 0 0.8rem; }
 
 .promo-pieces button {
-  width: 4.2rem;
-  height: 4.2rem;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
   border-radius: 12px;
   padding: 0.2rem;
+  font-size: clamp(1.5rem, 8vw, 2.5rem);
 }
 
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 1.2rem;
+  bottom: max(1.2rem, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   background: var(--pine-deep);
   color: #f6f1e6;
   padding: 0.7rem 1rem;
   border-radius: 999px;
   z-index: 40;
+  max-width: calc(100% - 2rem);
+  text-align: center;
 }
 
 .toast[hidden] { display: none; }
 
-@media (max-width: 860px) {
+@media (max-width: 920px) {
   .top, .layout { display: block; }
-  .share { max-width: none; margin-top: 0.8rem; }
-  .board { --sq: min(11.2vw, 64px); margin: 0 auto; }
-  .board-frame { width: fit-content; margin: 0.6rem auto 0; }
-  .side { margin-top: 1rem; }
-  .home { padding-top: 8vh; }
+  .share { max-width: none; margin-top: 0.6rem; }
+  .brand { font-size: 1.7rem; }
+  .side { margin-top: 1rem; min-height: 0; }
+  .home {
+    padding-top: max(1.75rem, env(safe-area-inset-top));
+    padding-bottom: max(2.5rem, env(safe-area-inset-bottom));
+  }
+  .log { max-height: 40vh; }
+  .actions button,
+  .join-row button,
+  button.primary,
+  a.primary {
+    min-height: 44px;
+  }
 }

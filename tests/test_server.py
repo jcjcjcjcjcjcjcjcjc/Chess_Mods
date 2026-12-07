@@ -25,7 +25,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status, 200)
         body = await response.json()
-        self.assertEqual(len(body["code"]), 6)
+        self.assertRegex(body["code"], r"^\d{4}$")
         self.assertEqual(body["path"], f"/room/{body['code']}")
         self.assertTrue(body["path"].startswith("/room/"))
 
@@ -35,7 +35,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('id="board"', html)
         self.assertIn(body["code"], body["path"])
 
-        missing = await self.client.get("/room/000000")
+        missing_code = "0000" if body["code"] != "0000" else "0001"
+        missing = await self.client.get(f"/room/{missing_code}")
         self.assertEqual(missing.status, 404)
 
     async def test_players_spectators_and_a_move(self):

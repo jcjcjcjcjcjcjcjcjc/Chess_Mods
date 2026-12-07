@@ -28,9 +28,9 @@ createButton.addEventListener("click", async () => {
 
 joinForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  const code = joinInput.value.trim().toLowerCase();
-  if (!/^[a-z0-9]{6}$/.test(code)) {
-    error.textContent = "Enter the 6-character room code.";
+  const code = joinInput.value.trim();
+  if (!/^\d{4}$/.test(code)) {
+    error.textContent = "Enter the 4-digit room code.";
     return;
   }
   window.location.href = `/room/${code}`;

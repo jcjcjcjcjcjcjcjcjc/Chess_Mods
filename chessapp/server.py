@@ -80,8 +80,8 @@ def create_app(store: RoomStore | None = None) -> web.Application:
     app[ROOMS] = store or RoomStore()
     app.router.add_get("/", home)
     app.router.add_post("/api/rooms", create_room)
-    app.router.add_get(r"/room/{code:[a-z0-9]{6}}", room_page)
-    app.router.add_get(r"/ws/{code:[a-z0-9]{6}}", websocket)
+    app.router.add_get(r"/room/{code:\d{4}}", room_page)
+    app.router.add_get(r"/ws/{code:\d{4}}", websocket)
     app.router.add_get("/favicon.ico", favicon)
     app.router.add_static("/static/", STATIC, show_index=False)
     return app
