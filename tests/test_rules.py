@@ -1,10 +1,12 @@
 """Rule checks against the server's chess game, backed by python-chess."""
 
+import json
 import unittest
 
 import chess
 
 from chessapp.game import Game, GameError
+from chessapp.rooms import Room
 
 
 class Scripted:
@@ -284,6 +286,109 @@ class RuleTests(unittest.TestCase):
         game = self.make(board, mode="double", picks=("a",))
         self.assertEqual(game.over["reason"], "checkmate")
         self.assertEqual(game.over["winner"], "black")
+
+    def fog_room(self, board=None):
+        room = Room("4242", "fog")
+        room.game = self.make(board, picks=("a",), mode="fog")
+        room.seats = {"a": "white", "b": "black"}
+        return room
+
+    def test_fog_own_half_hides_the_enemy(self):
+        room = self.fog_room()
+        white = room.view("white")
+        black = room.view("black")
+        self.assertEqual(white["modeLabel"], "Fog of War")
+        self.assertEqual(black["modeLabel"], "Fog of War")
+        for rank in "1234":
+            for file in "abcdefgh":
+                self.assertIn(file + rank, white["visible"])
+        for rank in "5678":
+            for file in "abcdefgh":
+                self.assertIn(file + rank, black["visible"])
+        self.assertNotIn("e7", white["visible"])
+        self.assertNotIn("a8", white["visible"])
+        self.assertNotIn("e2", black["visible"])
+        self.assertNotIn("a1", black["visible"])
+        self.assertFalse(any(ch.islower() for ch in white["fen"].split()[0]))
+        self.assertFalse(any(ch.isupper() for ch in black["fen"].split()[0]))
+        self.assertNotIn("e7", json.dumps(white))
+        self.assertNotIn("a8", json.dumps(white))
+        self.assertNotIn("e2", json.dumps(black))
+        pawn_moves = {item["to"] for item in white["legal"]["e2"]}
+        self.assertIn("e4", pawn_moves)
+
+    def test_fog_reveals_a_piece_that_enters_your_half(self):
+        room = self.fog_room()
+        play(room.game, [("e2", "e3"), ("e7", "e5")])
+        hidden = room.view("white")
+        self.assertNotIn("e5", hidden["visible"])
+        self.assertIsNone(room.game.fog_board("white").piece_at(chess.E5))
+        self.assertNotIn("e5", json.dumps(hidden))
+        play(room.game, [("d2", "d3"), ("e5", "e4")])
+        revealed = room.view("white")
+        self.assertIn("e4", revealed["visible"])
+        pawn = room.game.fog_board("white").piece_at(chess.E4)
+        self.assertIsNotNone(pawn)
+        self.assertEqual(pawn.color, chess.BLACK)
+
+    def test_fog_vision_follows_a_piece_and_then_vanishes(self):
+        board = chess.Board(None)
+        board.set_piece_at(chess.A1, chess.Piece.from_symbol("K"))
+        board.set_piece_at(chess.H8, chess.Piece.from_symbol("k"))
+        board.set_piece_at(chess.D4, chess.Piece.from_symbol("N"))
+        board.set_piece_at(chess.D7, chess.Piece.from_symbol("p"))
+        board.set_piece_at(chess.C5, chess.Piece.from_symbol("p"))
+        board.set_piece_at(chess.B8, chess.Piece.from_symbol("r"))
+        board.turn = chess.WHITE
+
+        room = self.fog_room(board.copy())
+        before = room.game.visible_squares("white")
+        self.assertNotIn(chess.D7, before)
+        self.assertNotIn(chess.C5, before)
+        play(room.game, [("d4", "e6")])
+        seen = room.game.visible_squares("white")
+        for square in ("d5", "e5", "f5", "d6", "e6", "f6", "d7", "e7", "f7"):
+            self.assertIn(chess.parse_square(square), seen)
+        self.assertNotIn(chess.C5, seen)
+        self.assertNotIn(chess.C7, seen)
+        self.assertNotIn(chess.D8, seen)
+        self.assertNotIn(chess.B8, seen)
+        self.assertEqual(room.game.fog_board("white").piece_at(chess.D7).piece_type, chess.PAWN)
+        self.assertIsNone(room.game.fog_board("white").piece_at(chess.B8))
+        self.assertNotIn("b8", json.dumps(room.view("white")))
+
+        play(room.game, [("h8", "h7"), ("e6", "d4")])
+        left = room.game.visible_squares("white")
+        self.assertNotIn(chess.D7, left)
+        self.assertNotIn(chess.E6, left)
+        self.assertIsNone(room.game.fog_board("white").piece_at(chess.D7))
+        self.assertNotIn("d7", json.dumps(room.view("white")))
+
+        captured = self.fog_room(board.copy())
+        play(captured.game, [("d4", "e6"), ("d7", "e6")])
+        gone = captured.game.visible_squares("white")
+        self.assertNotIn(chess.E6, gone)
+        self.assertIsNone(captured.game.fog_board("white").piece_at(chess.E6))
+        self.assertNotIn("e6", json.dumps(captured.view("white")))
+        self.assertEqual(captured.game.board.piece_at(chess.E6).piece_type, chess.PAWN)
+
+    def test_fog_omits_the_move_log_and_keeps_captures(self):
+        room = self.fog_room()
+        play(room.game, [("e2", "e4"), ("d7", "d5")])
+        before = room.view("white")
+        self.assertNotIn("d5", {item["to"] for item in before["legal"].get("e4", [])})
+        self.assertNotIn("d5", json.dumps(before))
+        play(room.game, [("e4", "d5")])
+        white = room.view("white")
+        black = room.view("black")
+        self.assertEqual(white["moves"], [])
+        self.assertEqual(black["moves"], [])
+        self.assertFalse(white["showMoves"])
+        self.assertEqual(white["captured"]["white"], ["p"])
+        self.assertEqual(black["captured"]["white"], ["p"])
+        self.assertEqual(room.game.log, ["e2-e4", "d7-d5", "e4-d5"])
+        self.assertNotIn("a8", json.dumps(white))
+        self.assertNotIn("d8", json.dumps(white))
 
 
 if __name__ == "__main__":

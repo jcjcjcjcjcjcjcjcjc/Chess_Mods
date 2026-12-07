@@ -310,6 +310,13 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 .sq.check.light { background: #e8b2aa; }
 .sq.check.dark { background: #b94a42; }
 
+.sq.fog.light,
+.sq.fog.dark {
+  background: #24302b;
+}
+
+.sq.fog .coord { opacity: 0.35; }
+
 .sq.hint::after,
 .sq.capture::after {
   content: "";

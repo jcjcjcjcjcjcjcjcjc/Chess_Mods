@@ -6,6 +6,7 @@ const statusEl = document.getElementById("status");
 const boardEl = document.getElementById("board");
 const actionsEl = document.getElementById("actions");
 const drawNoteEl = document.getElementById("draw-note");
+const movesTitleEl = document.getElementById("moves-title");
 const logEl = document.getElementById("log");
 const capturedEl = document.getElementById("captured");
 const emptyLogEl = document.getElementById("empty-log");
@@ -130,11 +131,13 @@ function renderBoard() {
     const light = (file + rank) % 2 === 1;
     el.className = `sq ${light ? "light" : "dark"}`;
     el.dataset.square = square;
-    if (state.lastMove && (state.lastMove.from === square || state.lastMove.to === square)) {
+    const fogged = Array.isArray(state.visible) && !state.visible.includes(square);
+    if (fogged) el.classList.add("fog");
+    if (!fogged && state.lastMove && (state.lastMove.from === square || state.lastMove.to === square)) {
       el.classList.add("last");
     }
     if (state.checkSquare === square) el.classList.add("check");
-    const piece = pieces[square];
+    const piece = fogged ? null : pieces[square];
     if (piece) el.append(makePiece(piece));
     const leftFile = orientation === "black" ? "h" : "a";
     const bottomRank = orientation === "black" ? "8" : "1";
@@ -239,8 +242,13 @@ function renderCaptured() {
 }
 
 function renderLog() {
-  const moves = state.moves || [];
+  const moves = state.showMoves === false ? [] : state.moves || [];
+  const show = state.showMoves !== false;
+  movesTitleEl.hidden = !show;
+  logEl.hidden = !show;
+  emptyLogEl.hidden = !show;
   logEl.replaceChildren();
+  if (!show) return;
   emptyLogEl.classList.toggle("hidden", moves.length > 0);
   for (let i = 0; i < moves.length; i += 2) {
     const item = document.createElement("li");
