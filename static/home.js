@@ -1,4 +1,5 @@
 const createButton = document.getElementById("create");
+const modeSelect = document.getElementById("mode");
 const joinForm = document.getElementById("join");
 const joinInput = document.getElementById("join-code");
 const error = document.getElementById("home-error");
@@ -6,11 +7,12 @@ const error = document.getElementById("home-error");
 createButton.addEventListener("click", async () => {
   error.textContent = "";
   createButton.disabled = true;
+  modeSelect.disabled = true;
   try {
     const response = await fetch("/api/rooms", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: "{}",
+      body: JSON.stringify({ mode: modeSelect.value }),
     });
     if (!response.ok) {
       throw new Error("create failed");
@@ -22,6 +24,7 @@ createButton.addEventListener("click", async () => {
     window.location.href = data.path;
   } catch (_err) {
     createButton.disabled = false;
+    modeSelect.disabled = false;
     error.textContent = "Could not create a room. Try again.";
   }
 });

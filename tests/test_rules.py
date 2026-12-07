@@ -25,8 +25,8 @@ def play(game, moves):
 
 
 class RuleTests(unittest.TestCase):
-    def make(self, board=None, picks=("a", "b")):
-        return Game(board=board, rng=Scripted(list(picks)))
+    def make(self, board=None, picks=("a", "b"), mode="standard"):
+        return Game(board=board, rng=Scripted(list(picks)), mode=mode)
 
     def test_castling_kingside_and_queenside(self):
         game = self.make()
@@ -237,6 +237,53 @@ class RuleTests(unittest.TestCase):
         game.restart()
         self.assertEqual(game.captured(), {"white": [], "black": []})
         self.assertEqual(game.log, [])
+
+    def test_double_trouble_takes_two_moves(self):
+        game = self.make(mode="double", picks=("a", "b"))
+        seat = game.seat_to_move()
+        self.assertEqual(game.turn_color(), "white")
+        game.move(seat, "e2", "e4")
+        self.assertEqual(game.pending, 1)
+        self.assertEqual(game.turn_color(), "white")
+        self.assertEqual(game.log, ["e2-e4"])
+        with self.assertRaisesRegex(GameError, "turn"):
+            game.move(game.other_seat(seat), "e7", "e5")
+        game.move(seat, "g1", "f3")
+        self.assertEqual(game.pending, 0)
+        self.assertEqual(game.turn_color(), "black")
+        self.assertEqual(game.log, ["e2-e4", "g1-f3"])
+
+        same = self.make(mode="double", picks=("a",))
+        who = same.seat_to_move()
+        same.move(who, "e2", "e4")
+        same.move(who, "e4", "e5")
+        self.assertEqual(same.log, ["e2-e4", "e4-e5"])
+        self.assertEqual(same.board.piece_at(chess.E5).piece_type, chess.PAWN)
+        self.assertEqual(same.turn_color(), "black")
+
+    def test_double_trouble_blocks_king_capture_mid_turn(self):
+        fen = "k7/8/8/8/2N5/8/P7/7K w - - 0 1"
+        game = self.make(chess.Board(fen), mode="double", picks=("a",))
+        seat = game.seat_to_move()
+        game.move(seat, "c4", "b6")
+        self.assertEqual(game.pending, 1)
+        with self.assertRaisesRegex(GameError, "king"):
+            game.move(seat, "b6", "a8")
+        self.assertEqual(game.board.piece_at(chess.A8).piece_type, chess.KING)
+        self.assertEqual(game.pending, 1)
+        game.move(seat, "a2", "a3")
+        self.assertEqual(game.pending, 0)
+        self.assertEqual(game.turn_color(), "black")
+
+    def test_double_trouble_mate_needs_two_moves(self):
+        fen = "7k/8/8/8/8/8/3n4/K1q5 w - - 0 1"
+        board = chess.Board(fen)
+        self.assertTrue(board.is_check())
+        self.assertFalse(board.is_checkmate())
+        self.assertIn(chess.Move.from_uci("a1a2"), board.legal_moves)
+        game = self.make(board, mode="double", picks=("a",))
+        self.assertEqual(game.over["reason"], "checkmate")
+        self.assertEqual(game.over["winner"], "black")
 
 
 if __name__ == "__main__":

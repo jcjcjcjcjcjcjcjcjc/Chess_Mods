@@ -54,9 +54,22 @@ def describe(over: dict | None) -> str:
     return "Game over."
 
 
+MODES = ("standard", "double")
+
+
 class Game:
-    def __init__(self, board: chess.Board | None = None, rng: Chooser | None = None):
+    def __init__(
+        self,
+        board: chess.Board | None = None,
+        rng: Chooser | None = None,
+        mode: str = "standard",
+    ):
+        if mode not in MODES:
+            raise GameError("Unknown mode.")
         self.rng = rng or random
+        self.mode = mode
+        self.pending = 0
+        self.taken: dict[str, list[str]] = {"white": [], "black": []}
         self.board = board.copy(stack=True) if board is not None else chess.Board()
         self.log: list[str] = []
         self.white_seat = self.rng.choice(("a", "b"))
@@ -106,29 +119,67 @@ class Game:
                 raise GameError("Choose a promotion piece.")
 
         move = chess.Move(from_sq, to_sq, promotion=promo_piece)
-        if move not in self.board.legal_moves:
+        if self.mode == "double":
+            if self._captures_king(move) and self.board.is_pseudo_legal(move):
+                raise GameError("You cannot capture the king.")
+            if not self._is_current_legal(move):
+                raise GameError("Illegal move.")
+        elif move not in self.board.legal_moves:
             raise GameError("Illegal move.")
 
+        self._remember_capture(move)
         self.draw_offer_seat = None
         self.board.push(move)
         self.log.append(format_move(move))
+        if self.mode == "double" and self.pending == 0:
+            self.pending = 1
+            self.board.turn = not self.board.turn
+            return
+        self.pending = 0
         self.settle()
 
     def captured(self) -> dict[str, list[str]]:
         """Pieces each side has taken this game, in the order they were taken."""
-        taken: dict[str, list[str]] = {"white": [], "black": []}
-        replay = self.board.copy(stack=True)
-        while replay.move_stack:
-            replay.pop()
-        for move in self.board.move_stack:
-            victim = replay.piece_at(move.to_square)
-            if replay.is_en_passant(move):
-                victim = chess.Piece(chess.PAWN, not replay.turn)
-            if victim is not None:
-                side = "white" if replay.turn == chess.WHITE else "black"
-                taken[side].append(chess.piece_symbol(victim.piece_type))
-            replay.push(move)
-        return taken
+        return {"white": list(self.taken["white"]), "black": list(self.taken["black"])}
+
+    def _remember_capture(self, move: chess.Move) -> None:
+        victim = self.board.piece_at(move.to_square)
+        if self.board.is_en_passant(move):
+            victim = chess.Piece(chess.PAWN, not self.board.turn)
+        if victim is None or victim.piece_type == chess.KING:
+            return
+        side = "white" if self.board.turn == chess.WHITE else "black"
+        self.taken[side].append(chess.piece_symbol(victim.piece_type))
+
+    def _captures_king(self, move: chess.Move) -> bool:
+        victim = self.board.piece_at(move.to_square)
+        return victim is not None and victim.piece_type == chess.KING
+
+    def _safe_second_exists(self, board: chess.Board) -> bool:
+        for move in board.legal_moves:
+            if self._captures_king_on(board, move):
+                continue
+            return True
+        return False
+
+    def _captures_king_on(self, board: chess.Board, move: chess.Move) -> bool:
+        victim = board.piece_at(move.to_square)
+        return victim is not None and victim.piece_type == chess.KING
+
+    def _is_current_legal(self, move: chess.Move) -> bool:
+        board = self.board
+        if not board.is_legal(move) or self._captures_king(move):
+            return False
+        if self.pending:
+            return True
+        board.push(move)
+        board.turn = not board.turn
+        ok = self._safe_second_exists(board)
+        board.pop()
+        return ok
+
+    def _has_legal_pair(self) -> bool:
+        return any(self._is_current_legal(move) for move in self.board.generate_pseudo_legal_moves())
 
     def resign(self, seat: str) -> None:
         if self.over:
@@ -143,6 +194,8 @@ class Game:
     def offer_draw(self, seat: str) -> None:
         if self.over:
             raise GameError("The game is over.")
+        if self.pending:
+            raise GameError("Finish your two moves first.")
         if self.draw_offer_seat == seat:
             raise GameError("You already offered a draw.")
         if self.draw_offer_seat:
@@ -152,6 +205,8 @@ class Game:
     def accept_draw(self, seat: str) -> None:
         if self.over:
             raise GameError("The game is over.")
+        if self.pending:
+            raise GameError("Finish your two moves first.")
         if not self.draw_offer_seat or self.draw_offer_seat == seat:
             raise GameError("No draw offer to accept.")
         self.draw_offer_seat = None
@@ -160,19 +215,38 @@ class Game:
     def decline_draw(self, seat: str) -> None:
         if self.over:
             raise GameError("The game is over.")
+        if self.pending:
+            raise GameError("Finish your two moves first.")
         if not self.draw_offer_seat or self.draw_offer_seat == seat:
             raise GameError("No draw offer to decline.")
         self.draw_offer_seat = None
 
     def restart(self) -> None:
-        self.board = chess.Board()
-        self.log = []
-        self.white_seat = self.rng.choice(("a", "b"))
-        self.draw_offer_seat = None
-        self.over = None
-        self.settle()
+        mode = self.mode
+        self.__init__(rng=self.rng, mode=mode)
+
+    def _settle_double(self) -> None:
+        if self.pending:
+            return
+        board = self.board
+        in_check = board.is_check()
+        has_pair = self._has_legal_pair()
+        if in_check and not has_pair:
+            winner = "black" if board.turn == chess.WHITE else "white"
+            self.over = {"reason": "checkmate", "winner": winner, "resigned": None}
+        elif board.is_insufficient_material():
+            self.over = {"reason": "insufficient_material", "winner": None, "resigned": None}
+        elif not in_check and not has_pair:
+            self.over = {"reason": "stalemate", "winner": None, "resigned": None}
+        elif board.is_repetition(3):
+            self.over = {"reason": "threefold", "winner": None, "resigned": None}
+        elif board.halfmove_clock >= 100 and has_pair:
+            self.over = {"reason": "fifty_move", "winner": None, "resigned": None}
 
     def settle(self) -> None:
+        if self.mode == "double":
+            self._settle_double()
+            return
         board = self.board
         if board.is_checkmate():
             winner = "black" if board.turn == chess.WHITE else "white"
@@ -207,7 +281,15 @@ class Game:
         if self.over:
             return {}
         found: dict[str, dict[str, dict]] = {}
-        for move in self.board.legal_moves:
+        if self.mode == "double":
+            candidates = (
+                move
+                for move in self.board.generate_pseudo_legal_moves()
+                if self._is_current_legal(move)
+            )
+        else:
+            candidates = self.board.legal_moves
+        for move in candidates:
             src = chess.square_name(move.from_square)
             dst = chess.square_name(move.to_square)
             slot = found.setdefault(src, {})
