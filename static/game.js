@@ -1,7 +1,5 @@
 const code = window.location.pathname.split("/").filter(Boolean).pop() || "";
 const codeEl = document.getElementById("code");
-const linkInput = document.getElementById("link");
-const copyButton = document.getElementById("copy");
 const roleEl = document.getElementById("role");
 const statusEl = document.getElementById("status");
 const boardEl = document.getElementById("board");
@@ -25,22 +23,7 @@ let resignArmed = false;
 let pendingPromo = null;
 
 codeEl.textContent = code;
-linkInput.value = `${window.location.origin}/room/${code}`;
 document.title = `Chess · ${code}`;
-
-copyButton.addEventListener("click", async () => {
-  linkInput.focus();
-  linkInput.select();
-  try {
-    await navigator.clipboard.writeText(linkInput.value);
-    copyButton.textContent = "Copied";
-  } catch (_err) {
-    copyButton.textContent = "Select the link";
-  }
-  window.setTimeout(() => {
-    copyButton.textContent = "Copy link";
-  }, 1600);
-});
 
 promoCancel.addEventListener("click", closePromo);
 document.addEventListener("keydown", (event) => {
@@ -379,8 +362,8 @@ function send(payload) {
 }
 
 function connect() {
-  if (!/^[a-z0-9]{6}$/.test(code)) {
-    statusEl.textContent = "This page needs a room link.";
+  if (!/^\d{4}$/.test(code)) {
+    statusEl.textContent = "This page needs a 4-digit room code.";
     return;
   }
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";

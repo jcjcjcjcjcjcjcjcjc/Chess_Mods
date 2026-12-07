@@ -10,8 +10,7 @@ from aiohttp import web
 
 from chessapp.game import Game, GameError, describe
 
-ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
-CODE_LENGTH = 6
+CODE_LENGTH = 4
 MAX_ROOMS = 400
 MAX_CONNECTIONS = 40
 
@@ -30,7 +29,7 @@ class RoomStore:
         if len(self.rooms) >= MAX_ROOMS:
             raise RoomFull()
         for _ in range(32):
-            code = "".join(secrets.choice(ALPHABET) for _ in range(CODE_LENGTH))
+            code = f"{secrets.randbelow(10**CODE_LENGTH):0{CODE_LENGTH}d}"
             if code not in self.rooms:
                 room = Room(code)
                 self.rooms[code] = room
@@ -169,7 +168,7 @@ class Room:
         if game.over:
             return describe(game.over)
         if not self.both_seated():
-            return "Waiting for an opponent. Share this room link."
+            return "Waiting for an opponent. Tell them this code."
         turn = game.turn_color().capitalize()
         if game.check_square():
             return f"{turn} is in check."
