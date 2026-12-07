@@ -6,7 +6,7 @@ import uuid
 
 from aiohttp.test_utils import TestClient, TestServer
 
-from chessapp.server import create_app
+from chessapp.server import create_app, startup_lines
 
 
 class ServerTests(unittest.IsolatedAsyncioTestCase):
@@ -123,6 +123,18 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
         for ws in sockets:
             await ws.close()
+
+
+class StartupTests(unittest.TestCase):
+    def test_startup_shows_localhost_and_lan(self):
+        lines = startup_lines(8000, "192.168.1.20")
+        self.assertEqual(lines[0], "On this computer: http://127.0.0.1:8000")
+        self.assertEqual(lines[1], "Same Wi-Fi: http://192.168.1.20:8000")
+
+    def test_startup_still_shows_localhost_without_lan(self):
+        lines = startup_lines(8000, None)
+        self.assertEqual(lines[0], "On this computer: http://127.0.0.1:8000")
+        self.assertIn("No LAN address", lines[1])
 
 
 if __name__ == "__main__":

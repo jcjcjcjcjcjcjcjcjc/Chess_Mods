@@ -1,9 +1,10 @@
-"""HTTP and websocket server for public chess rooms."""
+"""HTTP and websocket server for a chess game on this computer's Wi-Fi."""
 
 from __future__ import annotations
 
 import json
 import os
+import socket
 import uuid
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from chessapp.rooms import RoomFull, RoomStore
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "static"
 COOKIE = "chess_player"
-DEFAULT_HOST = "127.0.0.1"
+DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8000
 CSP = (
     "default-src 'self'; "
@@ -152,11 +153,33 @@ async def websocket(request: web.Request) -> web.StreamResponse:
     return ws
 
 
+def lan_address() -> str | None:
+    """IPv4 address other devices on this network can open."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            ip = sock.getsockname()[0]
+    except OSError:
+        return None
+    if not ip or ip.startswith("127."):
+        return None
+    return ip
+
+
+def startup_lines(port: int, lan: str | None) -> list[str]:
+    lines = [f"On this computer: http://127.0.0.1:{port}"]
+    if lan:
+        lines.append(f"Same Wi-Fi: http://{lan}:{port}")
+    else:
+        lines.append("No LAN address found. Other devices on this Wi-Fi cannot join.")
+    return lines
+
+
 def main() -> None:
     host = os.environ.get("HOST", DEFAULT_HOST)
     port = int(os.environ.get("PORT", str(DEFAULT_PORT)))
-    print(f"Local development: http://127.0.0.1:{port}")
-    print("Publish this app to share room links on any network.")
+    for line in startup_lines(port, lan_address()):
+        print(line)
     web.run_app(create_app(), host=host, port=port, print=None)
 
 
