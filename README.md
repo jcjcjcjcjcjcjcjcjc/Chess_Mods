@@ -13,6 +13,8 @@ pip install -r requirements.txt
 python -m chessapp
 ```
 
+`python server.py` starts the same server. Hosts that look for a Python entrypoint load `server.py`.
+
 Open http://127.0.0.1:8000 and create a room. The room page shows a link such as `http://127.0.0.1:8000/room/k7nq2p` and the short room code. Share that link with the other player.
 
 ## Publish
