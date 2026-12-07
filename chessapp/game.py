@@ -114,6 +114,22 @@ class Game:
         self.log.append(format_move(move))
         self.settle()
 
+    def captured(self) -> dict[str, list[str]]:
+        """Pieces each side has taken this game, in the order they were taken."""
+        taken: dict[str, list[str]] = {"white": [], "black": []}
+        replay = self.board.copy(stack=True)
+        while replay.move_stack:
+            replay.pop()
+        for move in self.board.move_stack:
+            victim = replay.piece_at(move.to_square)
+            if replay.is_en_passant(move):
+                victim = chess.Piece(chess.PAWN, not replay.turn)
+            if victim is not None:
+                side = "white" if replay.turn == chess.WHITE else "black"
+                taken[side].append(chess.piece_symbol(victim.piece_type))
+            replay.push(move)
+        return taken
+
     def resign(self, seat: str) -> None:
         if self.over:
             raise GameError("The game is over.")

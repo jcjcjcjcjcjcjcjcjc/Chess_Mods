@@ -6,6 +6,7 @@ const boardEl = document.getElementById("board");
 const actionsEl = document.getElementById("actions");
 const drawNoteEl = document.getElementById("draw-note");
 const logEl = document.getElementById("log");
+const capturedEl = document.getElementById("captured");
 const emptyLogEl = document.getElementById("empty-log");
 const promoEl = document.getElementById("promo");
 const promoPiecesEl = document.getElementById("promo-pieces");
@@ -86,6 +87,7 @@ function render() {
   renderBoard();
   renderActions();
   renderLog();
+  renderCaptured();
 }
 
 function renderChrome() {
@@ -194,6 +196,44 @@ function addAction(label, onClick, kind) {
   button.addEventListener("click", onClick);
   actionsEl.append(button);
   return button;
+}
+
+const PIECE_NAME = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen" };
+
+function renderCaptured() {
+  const captured = state.captured || { white: [], black: [] };
+  capturedEl.replaceChildren();
+  const summary = [];
+  for (const side of ["white", "black"]) {
+    const symbols = captured[side] || [];
+    const row = document.createElement("div");
+    row.className = "captured-row";
+    const who = document.createElement("span");
+    who.className = "who";
+    who.textContent = side;
+    row.append(who);
+    if (symbols.length === 0) {
+      const empty = document.createElement("span");
+      empty.className = "none";
+      empty.textContent = "—";
+      row.append(empty);
+      summary.push(`${side} has captured nothing`);
+    } else {
+      const names = [];
+      for (const symbol of symbols) {
+        const letter = side === "white" ? symbol : symbol.toUpperCase();
+        const piece = document.createElement("span");
+        piece.className = `cap ${letter === letter.toUpperCase() ? "piece-w" : "piece-b"}`;
+        piece.textContent = GLYPH[letter] || symbol;
+        piece.title = PIECE_NAME[symbol] || "piece";
+        row.append(piece);
+        names.push(PIECE_NAME[symbol] || "piece");
+      }
+      summary.push(`${side} captured ${names.join(", ")}`);
+    }
+    capturedEl.append(row);
+  }
+  capturedEl.setAttribute("aria-label", summary.join(". "));
 }
 
 function renderLog() {

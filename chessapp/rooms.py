@@ -202,6 +202,7 @@ class Room:
             "fen": game.board.fen(),
             "turn": game.turn_color(),
             "moves": list(game.log),
+            "captured": game.captured(),
             "lastMove": game.last_move(),
             "inCheck": check_sq is not None,
             "checkSquare": check_sq,
