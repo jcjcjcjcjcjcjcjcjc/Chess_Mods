@@ -24,14 +24,14 @@ class RoomStore:
         self.rooms: dict[str, Room] = {}
         self.order: list[str] = []
 
-    def create(self) -> Room:
+    def create(self, mode: str = "standard") -> Room:
         self._evict()
         if len(self.rooms) >= MAX_ROOMS:
             raise RoomFull()
         for _ in range(32):
             code = f"{secrets.randbelow(10**CODE_LENGTH):0{CODE_LENGTH}d}"
             if code not in self.rooms:
-                room = Room(code)
+                room = Room(code, mode)
                 self.rooms[code] = room
                 self.order.append(code)
                 return room
@@ -53,9 +53,9 @@ class RoomStore:
 
 
 class Room:
-    def __init__(self, code: str):
+    def __init__(self, code: str, mode: str = "standard"):
         self.code = code
-        self.game = Game()
+        self.game = Game(mode=mode)
         self.seats: dict[str, str | None] = {"a": None, "b": None}
         self.connections: dict[str, set[web.WebSocketResponse]] = {}
         self.lock = asyncio.Lock()
@@ -170,6 +170,12 @@ class Room:
         if not self.both_seated():
             return "Waiting for an opponent. Tell them this code."
         turn = game.turn_color().capitalize()
+        if game.mode == "double":
+            left = 1 if game.pending else 2
+            noun = "move" if left == 1 else "moves"
+            if game.check_square():
+                return f"{turn} is in check. {left} {noun} this turn."
+            return f"{turn} to move. {left} {noun} this turn."
         if game.check_square():
             return f"{turn} is in check."
         return f"{turn} to move."
@@ -201,6 +207,9 @@ class Room:
             "spectatorCount": self.spectator_count(),
             "fen": game.board.fen(),
             "turn": game.turn_color(),
+            "mode": game.mode,
+            "modeLabel": "Double Trouble" if game.mode == "double" else "Standard",
+            "movesLeft": 1 if game.mode != "double" else (1 if game.pending else 2),
             "moves": list(game.log),
             "captured": game.captured(),
             "lastMove": game.last_move(),
@@ -219,9 +228,15 @@ class Room:
             "actions": {
                 "move": your_turn,
                 "resign": bool(seat and both and not over),
-                "offerDraw": bool(seat and both and not over and game.draw_offer_seat is None),
+                "offerDraw": bool(
+                    seat and both and not over and game.pending == 0 and game.draw_offer_seat is None
+                ),
                 "answerDraw": bool(
-                    seat and both and not over and game.draw_offer_seat not in (None, seat)
+                    seat
+                    and both
+                    and not over
+                    and game.pending == 0
+                    and game.draw_offer_seat not in (None, seat)
                 ),
                 "restart": bool(seat and over),
             },

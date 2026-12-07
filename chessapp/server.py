@@ -101,14 +101,19 @@ async def create_room(request: web.Request) -> web.StreamResponse:
     if request.content_type != "application/json":
         raise web.HTTPUnsupportedMediaType(text="Expected application/json")
     try:
-        await request.json()
+        payload = await request.json()
     except json.JSONDecodeError:
         raise web.HTTPBadRequest(text="Expected JSON") from None
+    if not isinstance(payload, dict):
+        raise web.HTTPBadRequest(text="Expected JSON")
+    mode = payload.get("mode", "standard")
+    if mode not in ("standard", "double"):
+        raise web.HTTPBadRequest(text="Unknown mode.")
     try:
-        room = request.app[ROOMS].create()
+        room = request.app[ROOMS].create(mode)
     except RoomFull:
         return web.json_response({"error": "Too many rooms."}, status=503)
-    return web.json_response({"code": room.code, "path": f"/room/{room.code}"})
+    return web.json_response({"code": room.code, "path": f"/room/{room.code}", "mode": room.game.mode})
 
 
 async def room_page(request: web.Request) -> web.StreamResponse:

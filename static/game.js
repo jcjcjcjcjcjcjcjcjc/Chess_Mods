@@ -1,6 +1,7 @@
 const code = window.location.pathname.split("/").filter(Boolean).pop() || "";
 const codeEl = document.getElementById("code");
 const roleEl = document.getElementById("role");
+const variantEl = document.getElementById("variant");
 const statusEl = document.getElementById("status");
 const boardEl = document.getElementById("board");
 const actionsEl = document.getElementById("actions");
@@ -101,6 +102,7 @@ function renderChrome() {
   } else {
     roleEl.textContent = `You play white${watching}`;
   }
+  variantEl.textContent = state.modeLabel || "";
   statusEl.textContent = state.status || "";
   statusEl.classList.toggle("check", Boolean(state.inCheck) && !state.over);
   statusEl.classList.toggle("over", Boolean(state.over));

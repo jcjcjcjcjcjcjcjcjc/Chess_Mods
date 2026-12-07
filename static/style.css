@@ -107,6 +107,24 @@ a:focus-visible {
   background: var(--pine-deep);
 }
 
+.create-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.create-row select {
+  font: inherit;
+  font-size: 1rem;
+  color: var(--ink);
+  background: #fffaf3;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.75rem 1rem;
+  max-width: 100%;
+}
+
 .join {
   margin-top: 2rem;
 }
@@ -203,6 +221,14 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 }
 
 .role { font-size: 1.05rem; }
+
+.variant {
+  margin: 0.1rem 0 0.15rem;
+  color: var(--gold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.78rem;
+}
 
 .status {
   font-family: Palatino, "Iowan Old Style", Georgia, serif;
@@ -523,7 +549,8 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
   .actions button,
   .join-row button,
   button.primary,
-  a.primary {
+  a.primary,
+  .create-row select {
     min-height: 44px;
   }
 }
