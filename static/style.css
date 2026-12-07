@@ -312,10 +312,41 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 
 .sq.fog.light,
 .sq.fog.dark {
-  background: #24302b;
+  background-color: #c5d0ca;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Ccircle cx='18' cy='28' r='22' fill='%23f7fbf8' fill-opacity='0.85'/%3E%3Ccircle cx='52' cy='22' r='18' fill='%23e7eeea' fill-opacity='0.75'/%3E%3Ccircle cx='40' cy='54' r='24' fill='%23d5e0da' fill-opacity='0.8'/%3E%3C/svg%3E");
+  background-size: 180% 180%;
+  animation: fog-drift 8s ease-in-out infinite;
 }
 
-.sq.fog .coord { opacity: 0.35; }
+.sq.fog::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 25% 35%, rgba(255, 255, 255, 0.72), transparent 58%),
+    radial-gradient(circle at 75% 65%, rgba(214, 224, 218, 0.65), transparent 52%);
+  animation: fog-drift 11s ease-in-out infinite reverse;
+}
+
+.sq.fog:nth-child(2n)::after { animation-delay: -3s; }
+.sq.fog:nth-child(3n) { animation-delay: -2s; }
+.sq.fog:nth-child(5n)::after { animation-duration: 14s; }
+
+.sq.fog .piece { display: none; }
+
+.sq.fog .coord { opacity: 0.28; }
+
+@keyframes fog-drift {
+  0%, 100% { background-position: 0% 40%; opacity: 0.82; }
+  50% { background-position: 100% 60%; opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sq.fog,
+  .sq.fog::after { animation: none; }
+}
 
 .sq.hint::after,
 .sq.capture::after {

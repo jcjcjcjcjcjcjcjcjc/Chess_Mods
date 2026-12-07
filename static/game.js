@@ -153,7 +153,7 @@ function renderBoard() {
       fileLabel.textContent = square[0];
       el.append(fileLabel);
     }
-    el.setAttribute("aria-label", squareLabel(square, piece));
+    el.setAttribute("aria-label", fogged ? "hidden" : squareLabel(square, piece));
     boardEl.append(el);
   });
 }

@@ -22,7 +22,7 @@ On this computer: http://127.0.0.1:8000
 Same Wi-Fi: http://192.168.1.20:8000
 ```
 
-Open the first address on this computer and create a room. The menu beside Create a room chooses Standard, Double Trouble, or Fog of War. Double Trouble gives each turn two moves. Fog of War hides the opponent's half and the move log. The room keeps the mode it was created with. The room page shows a 4-digit code, from 0000 to 9999. The other player, on the same Wi-Fi, opens the second address and enters that code. Set `PORT` if 8000 is already in use.
+Open the first address on this computer and create a room. The menu beside Create a room chooses Standard, Double Trouble, or Fog of War. Double Trouble gives each turn two moves. Fog of War hides the opponent's half, except the 3 by 3 around each of your pieces, and hides the move log. The room keeps the mode it was created with. The room page shows a 4-digit code, from 0000 to 9999. The other player, on the same Wi-Fi, opens the second address and enters that code. Set `PORT` if 8000 is already in use.
 
 Rooms live in the server process and reset when it stops.
 

@@ -285,21 +285,19 @@ class Game:
     def visible_squares(self, color: str) -> set[int]:
         """Squares this color can see in Fog of War.
 
-        A player sees their own half (the bottom four ranks), every friendly
-        piece, and a 3 by 3 around each friendly piece that stands in the
-        opponent's half.
+        A player sees their own half (the bottom four ranks) and a 3 by 3
+        around every friendly piece, including pieces still on that half. A
+        piece on the front rank of the half therefore also sees the three
+        squares immediately ahead in enemy territory.
         """
         own_ranks = range(0, 4) if color == "white" else range(4, 8)
-        enemy_ranks = range(4, 8) if color == "white" else range(0, 4)
+        friendly = chess.WHITE if color == "white" else chess.BLACK
         visible: set[int] = set()
         for square in chess.SQUARES:
             if chess.square_rank(square) in own_ranks:
                 visible.add(square)
             piece = self.board.piece_at(square)
-            if piece is None or piece.color != (chess.WHITE if color == "white" else chess.BLACK):
-                continue
-            visible.add(square)
-            if chess.square_rank(square) not in enemy_ranks:
+            if piece is None or piece.color != friendly:
                 continue
             file = chess.square_file(square)
             rank = chess.square_rank(square)
