@@ -107,7 +107,7 @@ async def create_room(request: web.Request) -> web.StreamResponse:
     if not isinstance(payload, dict):
         raise web.HTTPBadRequest(text="Expected JSON")
     mode = payload.get("mode", "standard")
-    if mode not in ("standard", "double"):
+    if mode not in ("standard", "double", "fog"):
         raise web.HTTPBadRequest(text="Unknown mode.")
     try:
         room = request.app[ROOMS].create(mode)

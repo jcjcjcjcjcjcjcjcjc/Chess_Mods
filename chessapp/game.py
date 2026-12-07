@@ -54,7 +54,12 @@ def describe(over: dict | None) -> str:
     return "Game over."
 
 
-MODES = ("standard", "double")
+MODES = ("standard", "double", "fog")
+MODE_LABELS = {
+    "standard": "Standard",
+    "double": "Double Trouble",
+    "fog": "Fog of War",
+}
 
 
 class Game:
@@ -277,19 +282,72 @@ class Game:
             "to": chess.square_name(move.to_square),
         }
 
-    def legal_map(self) -> dict[str, list[dict]]:
-        if self.over:
+    def visible_squares(self, color: str) -> set[int]:
+        """Squares this color can see in Fog of War.
+
+        A player sees their own half (the bottom four ranks), every friendly
+        piece, and a 3 by 3 around each friendly piece that stands in the
+        opponent's half.
+        """
+        own_ranks = range(0, 4) if color == "white" else range(4, 8)
+        enemy_ranks = range(4, 8) if color == "white" else range(0, 4)
+        visible: set[int] = set()
+        for square in chess.SQUARES:
+            if chess.square_rank(square) in own_ranks:
+                visible.add(square)
+            piece = self.board.piece_at(square)
+            if piece is None or piece.color != (chess.WHITE if color == "white" else chess.BLACK):
+                continue
+            visible.add(square)
+            if chess.square_rank(square) not in enemy_ranks:
+                continue
+            file = chess.square_file(square)
+            rank = chess.square_rank(square)
+            for file_delta in (-1, 0, 1):
+                for rank_delta in (-1, 0, 1):
+                    next_file = file + file_delta
+                    next_rank = rank + rank_delta
+                    if 0 <= next_file < 8 and 0 <= next_rank < 8:
+                        visible.add(chess.square(next_file, next_rank))
+        return visible
+
+    def fog_board(self, color: str) -> chess.Board:
+        """Real board with every piece this color cannot see removed."""
+        visible = self.visible_squares(color)
+        board = self.board.copy(stack=False)
+        for square in list(chess.SQUARES):
+            if board.piece_at(square) is not None and square not in visible:
+                board.remove_piece_at(square)
+        if board.ep_square is not None and board.ep_square not in visible:
+            board.ep_square = None
+        return board
+
+    def fog_fen(self, color: str) -> str:
+        return self.fog_board(color).fen()
+
+    def fog_legal_map(self, color: str) -> dict[str, list[dict]]:
+        """Legal hints from the visible board, so hidden pieces are not revealed."""
+        if self.over or self.turn_color() != color:
             return {}
+        board = self.fog_board(color)
+        return self._destinations(self._visible_moves(board), board)
+
+    def _visible_moves(self, board: chess.Board):
+        if board.king(chess.WHITE) is None or board.king(chess.BLACK) is None:
+            for move in board.generate_pseudo_legal_moves():
+                board.push(move)
+                mover = not board.turn
+                king = board.king(mover)
+                safe = king is not None and not board.is_attacked_by(not mover, king)
+                board.pop()
+                if safe:
+                    yield move
+            return
+        yield from board.legal_moves
+
+    def _destinations(self, moves, board: chess.Board) -> dict[str, list[dict]]:
         found: dict[str, dict[str, dict]] = {}
-        if self.mode == "double":
-            candidates = (
-                move
-                for move in self.board.generate_pseudo_legal_moves()
-                if self._is_current_legal(move)
-            )
-        else:
-            candidates = self.board.legal_moves
-        for move in candidates:
+        for move in moves:
             src = chess.square_name(move.from_square)
             dst = chess.square_name(move.to_square)
             slot = found.setdefault(src, {})
@@ -298,8 +356,21 @@ class Game:
                 slot[dst] = {
                     "to": dst,
                     "promotion": bool(move.promotion),
-                    "capture": self.board.is_capture(move),
+                    "capture": board.is_capture(move),
                 }
             elif move.promotion:
                 current["promotion"] = True
         return {src: list(dests.values()) for src, dests in found.items()}
+
+    def legal_map(self) -> dict[str, list[dict]]:
+        if self.over:
+            return {}
+        if self.mode == "double":
+            candidates = (
+                move
+                for move in self.board.generate_pseudo_legal_moves()
+                if self._is_current_legal(move)
+            )
+        else:
+            candidates = self.board.legal_moves
+        return self._destinations(candidates, self.board)

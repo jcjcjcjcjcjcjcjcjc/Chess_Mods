@@ -6,9 +6,10 @@ import asyncio
 import secrets
 from typing import Any
 
+import chess
 from aiohttp import web
 
-from chessapp.game import Game, GameError, describe
+from chessapp.game import MODE_LABELS, Game, GameError, describe
 
 CODE_LENGTH = 4
 MAX_ROOMS = 400
@@ -196,6 +197,21 @@ class Room:
         else:
             draw = "opponent"
         check_sq = game.check_square()
+        in_check = check_sq is not None
+        fen = game.board.fen()
+        visible = None
+        last = game.last_move()
+        if game.mode == "fog" and your_color:
+            seen = game.visible_squares(your_color)
+            visible = [chess.square_name(square) for square in sorted(seen)]
+            fen = game.fog_fen(your_color)
+            if last and (last["from"] not in visible or last["to"] not in visible):
+                last = None
+            if check_sq not in visible:
+                check_sq = None
+            legal = game.fog_legal_map(your_color) if your_turn else {}
+        else:
+            legal = game.legal_map() if your_turn else {}
         return {
             "type": "state",
             "code": self.code,
@@ -205,15 +221,17 @@ class Room:
             "yourTurn": your_turn,
             "bothSeated": both,
             "spectatorCount": self.spectator_count(),
-            "fen": game.board.fen(),
+            "fen": fen,
+            "visible": visible,
             "turn": game.turn_color(),
             "mode": game.mode,
-            "modeLabel": "Double Trouble" if game.mode == "double" else "Standard",
+            "modeLabel": MODE_LABELS.get(game.mode, "Standard"),
             "movesLeft": 1 if game.mode != "double" else (1 if game.pending else 2),
-            "moves": list(game.log),
+            "showMoves": game.mode != "fog",
+            "moves": [] if game.mode == "fog" else list(game.log),
             "captured": game.captured(),
-            "lastMove": game.last_move(),
-            "inCheck": check_sq is not None,
+            "lastMove": last,
+            "inCheck": in_check,
             "checkSquare": check_sq,
             "over": None
             if not over
@@ -223,7 +241,7 @@ class Room:
                 "text": describe(over),
             },
             "drawOffer": draw,
-            "legal": game.legal_map() if your_turn else {},
+            "legal": legal,
             "status": self.status_text(),
             "actions": {
                 "move": your_turn,
