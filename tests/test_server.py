@@ -33,6 +33,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(page.status, 200)
         html = await page.text()
         self.assertIn('id="board"', html)
+        self.assertIn("Back to main menu", html)
+        self.assertIn('id="leave"', html)
         self.assertIn(body["code"], body["path"])
 
         missing_code = "0000" if body["code"] != "0000" else "0001"
@@ -125,6 +127,67 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(restarted["yourColor"], ("white", "black"))
 
         for ws in sockets:
+            await ws.close()
+
+    async def test_leaving_notifies_the_opponent_only(self):
+        created = await self.client.post("/api/rooms", json={})
+        code = (await created.json())["code"]
+
+        async def connect():
+            pid = str(uuid.uuid4())
+            ws = await self.client.ws_connect(
+                f"/ws/{code}",
+                headers={"Cookie": f"chess_player={pid}"},
+            )
+            state = await ws.receive_json()
+            return ws, state
+
+        async def latest(ws, state):
+            while True:
+                try:
+                    message = await asyncio.wait_for(ws.receive_json(), timeout=0.25)
+                except TimeoutError:
+                    return state
+                if message["type"] == "state":
+                    state = message
+
+        white, state_white = await connect()
+        black, state_black = await connect()
+        spectator, state_spectator = await connect()
+        state_white = await latest(white, state_white)
+        state_black = await latest(black, state_black)
+        self.assertEqual(state_white["role"], "player")
+        self.assertEqual(state_black["role"], "player")
+        self.assertEqual(state_spectator["role"], "spectator")
+        self.assertTrue(state_white["bothSeated"])
+        self.assertNotIn("left", state_white["status"].lower())
+
+        await spectator.send_json({"type": "leave"})
+        await spectator.close()
+        state_white = await latest(white, state_white)
+        state_black = await latest(black, state_black)
+        self.assertNotIn("left", state_white["status"].lower())
+        self.assertNotIn("left", state_black["status"].lower())
+        self.assertTrue(state_white["bothSeated"])
+        self.assertEqual(state_white["spectatorCount"], 0)
+
+        watcher, _state_watcher = await connect()
+        await white.send_json({"type": "leave"})
+        state_black = await latest(black, state_black)
+        state_watcher = await latest(watcher, state_black)
+        self.assertEqual(state_black["status"], "Your opponent left the room.")
+        self.assertFalse(state_black["bothSeated"])
+        self.assertFalse(state_black["actions"]["move"])
+        self.assertEqual(state_watcher["status"], "A player left the room.")
+        self.assertEqual(state_watcher["role"], "spectator")
+
+        newcomer, state_new = await connect()
+        state_black = await latest(black, state_black)
+        self.assertEqual(state_new["role"], "player")
+        self.assertTrue(state_black["bothSeated"])
+        self.assertNotIn("left", state_black["status"].lower())
+
+        for ws in (white, black, watcher, newcomer):
             await ws.close()
 
 

@@ -59,6 +59,7 @@ class Room:
         self.game = Game(mode=mode)
         self.seats: dict[str, str | None] = {"a": None, "b": None}
         self.connections: dict[str, set[web.WebSocketResponse]] = {}
+        self.opponent_left = False
         self.lock = asyncio.Lock()
 
     def connection_count(self) -> int:
@@ -77,6 +78,8 @@ class Room:
         for seat in ("a", "b"):
             if self.seats[seat] is None:
                 self.seats[seat] = pid
+                if self.both_seated():
+                    self.opponent_left = False
                 return seat
         return None
 
@@ -154,7 +157,20 @@ class Room:
                 raise GameError("Restart is available when the game is over.")
             self.game.restart()
             return
+        if kind == "leave":
+            self.leave(pid)
+            return
         raise GameError("Unknown action.")
+
+    def leave(self, pid: str) -> None:
+        seat = self.seat_of(pid)
+        if seat is None:
+            return
+        other = "b" if seat == "a" else "a"
+        self.seats[seat] = None
+        self.opponent_left = self.seats[other] is not None
+        if self.game.draw_offer_seat == seat:
+            self.game.draw_offer_seat = None
 
     def _require_player(self, seat: str | None) -> None:
         if seat is None:
@@ -164,8 +180,16 @@ class Room:
         if self.game.over:
             raise GameError("The game is over.")
 
-    def status_text(self) -> str:
+    def status_text(self, pid: str) -> str:
         game = self.game
+        if self.opponent_left and not self.both_seated():
+            if self.seat_of(pid):
+                notice = "Your opponent left the room."
+            else:
+                notice = "A player left the room."
+            if game.over:
+                return f"{notice} {describe(game.over)}"
+            return notice
         if game.over:
             return describe(game.over)
         if not self.both_seated():
@@ -242,7 +266,7 @@ class Room:
             },
             "drawOffer": draw,
             "legal": legal,
-            "status": self.status_text(),
+            "status": self.status_text(pid),
             "actions": {
                 "move": your_turn,
                 "resign": bool(seat and both and not over),
