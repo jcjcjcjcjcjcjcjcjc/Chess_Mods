@@ -265,6 +265,7 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 
 .board {
   --sq: min(72px, calc((100vw - 4rem) / 8));
+  position: relative;
   width: min(100%, calc(var(--sq) * 8));
   margin-inline: auto;
   aspect-ratio: 1;
@@ -310,42 +311,46 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 .sq.check.light { background: #e8b2aa; }
 .sq.check.dark { background: #b94a42; }
 
-.sq.fog.light,
-.sq.fog.dark {
-  background-color: #c5d0ca;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Ccircle cx='18' cy='28' r='22' fill='%23f7fbf8' fill-opacity='0.85'/%3E%3Ccircle cx='52' cy='22' r='18' fill='%23e7eeea' fill-opacity='0.75'/%3E%3Ccircle cx='40' cy='54' r='24' fill='%23d5e0da' fill-opacity='0.8'/%3E%3C/svg%3E");
-  background-size: 180% 180%;
-  animation: fog-drift 8s ease-in-out infinite;
-}
-
-.sq.fog::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  pointer-events: none;
-  background:
-    radial-gradient(circle at 25% 35%, rgba(255, 255, 255, 0.72), transparent 58%),
-    radial-gradient(circle at 75% 65%, rgba(214, 224, 218, 0.65), transparent 52%);
-  animation: fog-drift 11s ease-in-out infinite reverse;
-}
-
-.sq.fog:nth-child(2n)::after { animation-delay: -3s; }
-.sq.fog:nth-child(3n) { animation-delay: -2s; }
-.sq.fog:nth-child(5n)::after { animation-duration: 14s; }
-
 .sq.fog .piece { display: none; }
 
-.sq.fog .coord { opacity: 0.28; }
+.fog-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: #c5d2cc;
+  background-image:
+    radial-gradient(circle at 18% 28%, rgba(255, 255, 255, 0.92) 0 16%, transparent 42%),
+    radial-gradient(circle at 62% 18%, rgba(236, 244, 239, 0.95) 0 18%, transparent 46%),
+    radial-gradient(circle at 88% 62%, rgba(154, 173, 164, 0.85) 0 14%, transparent 40%),
+    radial-gradient(circle at 34% 78%, rgba(255, 255, 255, 0.7) 0 20%, transparent 48%);
+  background-size: 220% 220%;
+  background-repeat: no-repeat;
+  animation: fog-drift 14s ease-in-out infinite alternate;
+}
+
+.fog-sheet::before {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  background-image:
+    radial-gradient(circle at 30% 40%, rgba(255, 255, 255, 0.75) 0 18%, transparent 46%),
+    radial-gradient(circle at 72% 24%, rgba(176, 194, 184, 0.8) 0 16%, transparent 42%),
+    radial-gradient(circle at 48% 82%, rgba(255, 255, 255, 0.55) 0 22%, transparent 50%);
+  background-size: 200% 200%;
+  background-repeat: no-repeat;
+  animation: fog-drift 18s ease-in-out infinite alternate-reverse;
+}
 
 @keyframes fog-drift {
-  0%, 100% { background-position: 0% 40%; opacity: 0.82; }
-  50% { background-position: 100% 60%; opacity: 1; }
+  from { background-position: 20% 30%; }
+  to { background-position: 80% 70%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sq.fog,
-  .sq.fog::after { animation: none; }
+  .fog-sheet,
+  .fog-sheet::before { animation: none; }
 }
 
 .sq.hint::after,
