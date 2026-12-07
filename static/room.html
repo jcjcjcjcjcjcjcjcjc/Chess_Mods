@@ -9,7 +9,10 @@
 <body>
   <div class="app">
     <header class="top">
-      <a class="brand" href="/">Chess</a>
+      <div class="top-start">
+        <a class="menu-back" id="leave" href="/">Back to main menu</a>
+        <a class="brand" id="brand" href="/">Chess</a>
+      </div>
       <div class="share">
         <p class="share-label">Room code</p>
         <p class="code" id="code"></p>
@@ -18,7 +21,7 @@
     </header>
     <p class="role" id="role">Connecting…</p>
     <p class="variant" id="variant"></p>
-    <p class="status" id="status"></p>
+    <p class="status" id="status" aria-live="polite"></p>
     <div class="layout">
       <div class="board-frame">
         <div id="board" class="board" aria-label="Chess board"></div>

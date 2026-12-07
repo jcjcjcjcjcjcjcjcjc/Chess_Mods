@@ -14,6 +14,8 @@ const promoEl = document.getElementById("promo");
 const promoPiecesEl = document.getElementById("promo-pieces");
 const promoCancel = document.getElementById("promo-cancel");
 const toastEl = document.getElementById("toast");
+const leaveEl = document.getElementById("leave");
+const brandEl = document.getElementById("brand");
 
 let state = null;
 let pieces = {};
@@ -24,9 +26,13 @@ let retryMs = 400;
 let toastTimer = 0;
 let resignArmed = false;
 let pendingPromo = null;
+let leaving = false;
 
 codeEl.textContent = code;
 document.title = `Chess · ${code}`;
+
+leaveEl.addEventListener("click", leaveRoom);
+brandEl.addEventListener("click", leaveRoom);
 
 promoCancel.addEventListener("click", closePromo);
 document.addEventListener("keydown", (event) => {
@@ -474,6 +480,20 @@ function send(payload) {
   }
 }
 
+function leaveRoom(event) {
+  if (event) event.preventDefault();
+  if (leaving) return;
+  leaving = true;
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    window.location.assign("/");
+    return;
+  }
+  send({ type: "leave" });
+  window.setTimeout(() => {
+    if (window.location.pathname !== "/") window.location.assign("/");
+  }, 400);
+}
+
 function connect() {
   if (!/^\d{4}$/.test(code)) {
     statusEl.textContent = "This page needs a 4-digit room code.";
@@ -491,6 +511,10 @@ function connect() {
     } catch (_err) {
       return;
     }
+    if (leaving) {
+      window.location.assign("/");
+      return;
+    }
     if (message.type === "state") {
       state = message;
       render();
@@ -499,6 +523,7 @@ function connect() {
     }
   });
   socket.addEventListener("close", () => {
+    if (leaving) return;
     if (!state) statusEl.textContent = "Reconnecting…";
     window.setTimeout(connect, retryMs);
     retryMs = Math.min(retryMs * 2, 4000);
