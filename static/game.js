@@ -27,9 +27,14 @@ let toastTimer = 0;
 let resignArmed = false;
 let pendingPromo = null;
 let leaving = false;
+let sawYourTurn = false;
 
 codeEl.textContent = code;
 document.title = `Chess · ${code}`;
+
+brandEl.addEventListener("animationend", () => {
+  brandEl.classList.remove("turn-blink");
+});
 
 leaveEl.addEventListener("click", leaveRoom);
 brandEl.addEventListener("click", leaveRoom);
@@ -113,6 +118,7 @@ function renderChrome() {
   statusEl.textContent = state.status || "";
   statusEl.classList.toggle("check", Boolean(state.inCheck) && !state.over);
   statusEl.classList.toggle("over", Boolean(state.over));
+  noteTurnBlink();
   boardEl.classList.toggle("live", Boolean(state.actions && state.actions.move));
   if (!state.drawOffer) {
     drawNoteEl.textContent = "";
@@ -124,6 +130,16 @@ function renderChrome() {
     const who = state.drawOffer.charAt(0).toUpperCase() + state.drawOffer.slice(1);
     drawNoteEl.textContent = `${who} offers a draw.`;
   }
+}
+
+function noteTurnBlink() {
+  const yours = state.mode === "fog" && state.role === "player" && Boolean(state.yourTurn);
+  if (yours && !sawYourTurn) {
+    brandEl.classList.remove("turn-blink");
+    void brandEl.offsetWidth;
+    brandEl.classList.add("turn-blink");
+  }
+  sawYourTurn = yours;
 }
 
 function renderBoard() {
