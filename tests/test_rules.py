@@ -263,6 +263,31 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(same.board.piece_at(chess.E5).piece_type, chess.PAWN)
         self.assertEqual(same.turn_color(), "black")
 
+    def test_double_trouble_return_keeps_color_and_passes_the_turn(self):
+        # The rook steps aside and back once that piece placement has
+        # already occurred. The return used to be replayed as Black.
+        game = self.make(mode="double", picks=("a", "b"))
+        white = game.seat_to_move()
+        game.move(white, "g1", "h3")
+        game.move(white, "h3", "g5")
+        black = game.seat_to_move()
+        game.move(black, "g8", "h6")
+        game.move(black, "h6", "g8")
+        self.assertEqual(game.turn_color(), "white")
+        white = game.seat_to_move()
+        game.move(white, "h1", "g1")
+        game.move(white, "g1", "h1")
+        self.assertEqual(game.pending, 0)
+        self.assertEqual(game.turn_color(), "black")
+        rook = game.board.piece_at(chess.H1)
+        self.assertEqual(rook.piece_type, chess.ROOK)
+        self.assertEqual(rook.color, chess.WHITE)
+        self.assertEqual(game.board.piece_at(chess.E1).color, chess.WHITE)
+        self.assertEqual(game.board.piece_at(chess.G1), None)
+        knight = game.board.piece_at(chess.G8)
+        self.assertEqual(knight.piece_type, chess.KNIGHT)
+        self.assertEqual(knight.color, chess.BLACK)
+
     def test_double_trouble_blocks_king_capture_mid_turn(self):
         fen = "k7/8/8/8/2N5/8/P7/7K w - - 0 1"
         game = self.make(chess.Board(fen), mode="double", picks=("a",))
