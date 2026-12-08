@@ -32,8 +32,8 @@ let sawYourTurn = false;
 codeEl.textContent = code;
 document.title = `Chess · ${code}`;
 
-brandEl.addEventListener("animationend", () => {
-  brandEl.classList.remove("turn-blink");
+statusEl.addEventListener("animationend", () => {
+  statusEl.classList.remove("turn-blink");
 });
 
 leaveEl.addEventListener("click", leaveRoom);
@@ -116,6 +116,7 @@ function renderChrome() {
   }
   variantEl.textContent = state.modeLabel || "";
   statusEl.textContent = state.status || "";
+  statusEl.classList.toggle("fog", state.mode === "fog");
   statusEl.classList.toggle("check", Boolean(state.inCheck) && !state.over);
   statusEl.classList.toggle("over", Boolean(state.over));
   noteTurnBlink();
@@ -135,9 +136,9 @@ function renderChrome() {
 function noteTurnBlink() {
   const yours = state.mode === "fog" && state.role === "player" && Boolean(state.yourTurn);
   if (yours && !sawYourTurn) {
-    brandEl.classList.remove("turn-blink");
-    void brandEl.offsetWidth;
-    brandEl.classList.add("turn-blink");
+    statusEl.classList.remove("turn-blink");
+    void statusEl.offsetWidth;
+    statusEl.classList.add("turn-blink");
   }
   sawYourTurn = yours;
 }
