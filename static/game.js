@@ -176,72 +176,15 @@ function renderBoard() {
       fileLabel.textContent = square[0];
       el.append(fileLabel);
     }
+    if (fogged) {
+      const cover = document.createElement("span");
+      cover.className = "fog-cover";
+      cover.setAttribute("aria-hidden", "true");
+      el.append(cover);
+    }
     el.setAttribute("aria-label", fogged ? "hidden" : squareLabel(square, piece));
     boardEl.append(el);
   });
-  renderFog();
-}
-
-function renderFog() {
-  if (!Array.isArray(state.visible)) return;
-  document.getElementById("fog-mask-root")?.remove();
-  const orientation = state.orientation === "black" ? "black" : "white";
-  const files = orientation === "black" ? "hgfedcba" : "abcdefgh";
-  const ranks = orientation === "black" ? "12345678" : "87654321";
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.id = "fog-mask-root";
-  svg.setAttribute("width", "0");
-  svg.setAttribute("height", "0");
-  svg.setAttribute("aria-hidden", "true");
-  const defs = document.createElementNS(ns, "defs");
-  const filter = document.createElementNS(ns, "filter");
-  filter.id = "fog-blur";
-  filter.setAttribute("x", "-20%");
-  filter.setAttribute("y", "-20%");
-  filter.setAttribute("width", "140%");
-  filter.setAttribute("height", "140%");
-  const blur = document.createElementNS(ns, "feGaussianBlur");
-  blur.setAttribute("stdDeviation", "0.042");
-  filter.append(blur);
-  const mask = document.createElementNS(ns, "mask");
-  mask.id = "fog-mask";
-  mask.setAttribute("maskUnits", "objectBoundingBox");
-  mask.setAttribute("maskContentUnits", "objectBoundingBox");
-  const group = document.createElementNS(ns, "g");
-  group.setAttribute("filter", "url(#fog-blur)");
-  for (let row = 0; row < 8; row += 1) {
-    for (let col = 0; col < 8; col += 1) {
-      const square = files[col] + ranks[row];
-      if (state.visible.includes(square)) continue;
-      const rect = document.createElementNS(ns, "rect");
-      let x = col / 8;
-      let y = row / 8;
-      let w = 1 / 8;
-      let h = 1 / 8;
-      const pad = 0.1;
-      if (col === 0) { x -= pad; w += pad; }
-      if (col === 7) w += pad;
-      if (row === 0) { y -= pad; h += pad; }
-      if (row === 7) h += pad;
-      rect.setAttribute("x", x);
-      rect.setAttribute("y", y);
-      rect.setAttribute("width", w);
-      rect.setAttribute("height", h);
-      rect.setAttribute("fill", "white");
-      group.append(rect);
-    }
-  }
-  mask.append(group);
-  defs.append(filter);
-  svg.append(defs, mask);
-  document.body.append(svg);
-  const sheet = document.createElement("div");
-  sheet.className = "fog-sheet";
-  sheet.setAttribute("aria-hidden", "true");
-  sheet.style.mask = "url(#fog-mask)";
-  sheet.style.webkitMask = "url(#fog-mask)";
-  boardEl.append(sheet);
 }
 
 function squareLabel(square, piece) {
