@@ -138,7 +138,11 @@ class Game:
         self.log.append(format_move(move))
         if self.mode == "double" and self.pending == 0:
             self.pending = 1
-            self.board.turn = not self.board.turn
+            # The same player moves again. A null move records that extra turn
+            # switch on the stack. Flipping board.turn by hand leaves the stack
+            # unable to replay, so a later repetition check plays this move
+            # back as the opponent and recolors the piece.
+            self.board.push(chess.Move.null())
             return
         self.pending = 0
         self.settle()
@@ -178,10 +182,12 @@ class Game:
         if self.pending:
             return True
         board.push(move)
-        board.turn = not board.turn
-        ok = self._safe_second_exists(board)
-        board.pop()
-        return ok
+        board.push(chess.Move.null())
+        try:
+            return self._safe_second_exists(board)
+        finally:
+            board.pop()
+            board.pop()
 
     def _has_legal_pair(self) -> bool:
         return any(self._is_current_legal(move) for move in self.board.generate_pseudo_legal_moves())
@@ -274,13 +280,14 @@ class Game:
         return chess.square_name(king)
 
     def last_move(self) -> dict | None:
-        if not self.board.move_stack:
-            return None
-        move = self.board.move_stack[-1]
-        return {
-            "from": chess.square_name(move.from_square),
-            "to": chess.square_name(move.to_square),
-        }
+        for move in reversed(self.board.move_stack):
+            if not move:
+                continue
+            return {
+                "from": chess.square_name(move.from_square),
+                "to": chess.square_name(move.to_square),
+            }
+        return None
 
     def visible_squares(self, color: str) -> set[int]:
         """Squares this color can see in Fog of War.
