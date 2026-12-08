@@ -214,55 +214,10 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 .menu-back:hover { background: #fff; }
 
 .brand {
-  display: inline-block;
   color: inherit;
   text-decoration: none;
   font-size: 2rem;
   letter-spacing: -0.03em;
-  line-height: 1.05;
-  padding: 0.02em 0.18em;
-  border-radius: 0.16em;
-}
-
-.brand.turn-blink {
-  animation: title-turn 1.8s linear;
-}
-
-@keyframes title-turn {
-  0%, 16% {
-    background-color: var(--check);
-    color: #f6f1e6;
-  }
-  17%, 33% {
-    background-color: transparent;
-    color: var(--ink);
-  }
-  34%, 50% {
-    background-color: var(--check);
-    color: #f6f1e6;
-  }
-  51%, 100% {
-    background-color: transparent;
-    color: var(--ink);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .brand.turn-blink {
-    animation-duration: 0.9s;
-    animation-name: title-turn-once;
-  }
-}
-
-@keyframes title-turn-once {
-  0%, 60% {
-    background-color: var(--check);
-    color: #f6f1e6;
-  }
-  100% {
-    background-color: transparent;
-    color: var(--ink);
-  }
 }
 
 .share {
@@ -303,6 +258,55 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
   font-size: clamp(1.2rem, 4.5vw, 1.45rem);
   min-height: 1.4em;
   overflow-wrap: anywhere;
+}
+
+.status.fog {
+  font-size: clamp(1.56rem, 5.85vw, 1.885rem);
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.02em 0.16em;
+  border-radius: 0.12em;
+}
+
+.status.fog.turn-blink {
+  animation: status-turn 1.8s linear;
+}
+
+@keyframes status-turn {
+  0%, 16% {
+    background-color: var(--check);
+    color: #f6f1e6;
+  }
+  17%, 33% {
+    background-color: transparent;
+    color: var(--ink);
+  }
+  34%, 50% {
+    background-color: var(--check);
+    color: #f6f1e6;
+  }
+  51%, 100% {
+    background-color: transparent;
+    color: var(--ink);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status.fog.turn-blink {
+    animation-duration: 0.9s;
+    animation-name: status-turn-once;
+  }
+}
+
+@keyframes status-turn-once {
+  0%, 60% {
+    background-color: var(--check);
+    color: #f6f1e6;
+  }
+  100% {
+    background-color: transparent;
+    color: var(--ink);
+  }
 }
 
 .status.check { color: var(--check); }
