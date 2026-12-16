@@ -70,6 +70,10 @@ async def security_headers(request: web.Request, handler):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "same-origin"
     response.headers["Content-Security-Policy"] = CSP
+    # Last-Modified alone lets a browser cache the page by heuristic.
+    # 127.0.0.1 and the Wi-Fi address are different origins, so one can
+    # keep an old home page after the files change. Revalidate every time.
+    response.headers["Cache-Control"] = "no-cache"
     return response
 
 
