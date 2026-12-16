@@ -134,6 +134,10 @@ class Room:
             promotion = data.get("promotion")
             self.game.move(seat, str(data.get("from", "")), str(data.get("to", "")), promotion)
             return
+        if kind == "ready":
+            self._require_player(seat)
+            self.game.mark_ready(seat)  # type: ignore[arg-type]
+            return
         if kind == "resign":
             self._require_player(seat)
             self.game.resign(seat)  # type: ignore[arg-type]
@@ -171,6 +175,8 @@ class Room:
         self.opponent_left = self.seats[other] is not None
         if self.game.draw_offer_seat == seat:
             self.game.draw_offer_seat = None
+        if self.game.in_setup():
+            self.game.ready[seat] = False
 
     def _require_player(self, seat: str | None) -> None:
         if seat is None:
@@ -194,6 +200,13 @@ class Room:
             return describe(game.over)
         if not self.both_seated():
             return "Waiting for an opponent. Tell them this code."
+        if game.in_setup():
+            seat = self.seat_of(pid)
+            if seat is None:
+                return "Players are arranging their pieces."
+            if game.ready.get(seat):
+                return "Waiting for your opponent to be ready."
+            return "Arrange your pieces in your half, then press Ready."
         turn = game.turn_color().capitalize()
         if game.mode == "double":
             left = 1 if game.pending else 2
@@ -211,7 +224,8 @@ class Room:
         your_color = game.color_of(seat) if seat else None
         both = self.both_seated()
         over = game.over
-        your_turn = bool(seat and both and not over and game.seat_to_move() == seat)
+        arranging = bool(game.in_setup() and seat and both and not game.ready.get(seat))
+        your_turn = arranging or bool(seat and both and not over and not game.in_setup() and game.seat_to_move() == seat)
         if not game.draw_offer_seat or over:
             draw: str | None = None
         elif seat is None:
@@ -225,7 +239,20 @@ class Room:
         fen = game.board.fen()
         visible = None
         last = game.last_move()
-        if game.mode == "fog" and your_color:
+        if game.in_setup():
+            check_sq = None
+            in_check = False
+            last = None
+            if your_color:
+                half = game.half_squares(your_color)
+                visible = [chess.square_name(square) for square in sorted(half)]
+                fen = game.hidden_fen(your_color)
+                legal = game.arrange_map(seat) if arranging else {}
+            else:
+                visible = []
+                fen = game.hidden_fen(None)
+                legal = {}
+        elif game.mode == "fog" and your_color:
             seen = game.visible_squares(your_color)
             visible = [chess.square_name(square) for square in sorted(seen)]
             fen = game.fog_fen(your_color)
@@ -269,14 +296,21 @@ class Room:
             "status": self.status_text(pid),
             "actions": {
                 "move": your_turn,
-                "resign": bool(seat and both and not over),
+                "ready": arranging,
+                "resign": bool(seat and both and not over and not game.in_setup()),
                 "offerDraw": bool(
-                    seat and both and not over and game.pending == 0 and game.draw_offer_seat is None
+                    seat
+                    and both
+                    and not over
+                    and not game.in_setup()
+                    and game.pending == 0
+                    and game.draw_offer_seat is None
                 ),
                 "answerDraw": bool(
                     seat
                     and both
                     and not over
+                    and not game.in_setup()
                     and game.pending == 0
                     and game.draw_offer_seat not in (None, seat)
                 ),

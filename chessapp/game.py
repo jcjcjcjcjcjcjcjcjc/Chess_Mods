@@ -54,11 +54,12 @@ def describe(over: dict | None) -> str:
     return "Game over."
 
 
-MODES = ("standard", "double", "fog")
+MODES = ("standard", "double", "fog", "formations")
 MODE_LABELS = {
     "standard": "Standard",
     "double": "Double Trouble",
     "fog": "Fog of War",
+    "formations": "War of Formations",
 }
 
 
@@ -80,6 +81,8 @@ class Game:
         self.white_seat = self.rng.choice(("a", "b"))
         self.draw_offer_seat: str | None = None
         self.over: dict | None = None
+        self.setup = mode == "formations"
+        self.ready = {"a": False, "b": False}
         self.settle()
 
     def color_of(self, seat: str) -> str:
@@ -99,9 +102,19 @@ class Game:
     def other_seat(self, seat: str) -> str:
         return "b" if seat == "a" else "a"
 
+    def in_setup(self) -> bool:
+        return self.mode == "formations" and self.setup
+
+    def half_squares(self, color: str) -> set[int]:
+        ranks = range(0, 4) if color == "white" else range(4, 8)
+        return {square for square in chess.SQUARES if chess.square_rank(square) in ranks}
+
     def move(self, seat: str, src: str, dst: str, promotion: str | None = None) -> None:
         if self.over:
             raise GameError("The game is over.")
+        if self.in_setup():
+            self._arrange(seat, src, dst)
+            return
         if seat != self.seat_to_move():
             raise GameError("It's not your turn.")
         try:
@@ -146,6 +159,91 @@ class Game:
             return
         self.pending = 0
         self.settle()
+
+    def _arrange(self, seat: str, src: str, dst: str) -> None:
+        """Slide one of your pieces anywhere inside your half. Not a chess move."""
+        if self.ready.get(seat):
+            raise GameError("You are already ready.")
+        try:
+            from_sq = chess.parse_square(src)
+            to_sq = chess.parse_square(dst)
+        except (ValueError, TypeError):
+            raise GameError("Illegal move.") from None
+        if from_sq == to_sq:
+            return
+        color = self.color_of(seat)
+        friendly = chess.WHITE if color == "white" else chess.BLACK
+        half = self.half_squares(color)
+        piece = self.board.piece_at(from_sq)
+        if piece is None or piece.color != friendly:
+            raise GameError("You can only move your own pieces.")
+        if from_sq not in half or to_sq not in half:
+            raise GameError("Stay inside your half.")
+        occupant = self.board.piece_at(to_sq)
+        if occupant is not None and occupant.color != friendly:
+            raise GameError("You can only move your own pieces.")
+        self.board.remove_piece_at(from_sq)
+        if occupant is not None:
+            self.board.remove_piece_at(to_sq)
+        self.board.set_piece_at(to_sq, piece)
+        if occupant is not None:
+            self.board.set_piece_at(from_sq, occupant)
+
+    def mark_ready(self, seat: str) -> None:
+        if self.over:
+            raise GameError("The game is over.")
+        if not self.in_setup():
+            raise GameError("The game has already started.")
+        self.ready[seat] = True
+        if all(self.ready.values()):
+            self._start_formations()
+
+    def _start_formations(self) -> None:
+        """Reveal both formations and start a normal game with no castling."""
+        placement = self.board.board_fen()
+        self.board = chess.Board(f"{placement} w - - 0 1")
+        self.setup = False
+        self.log = []
+        self.pending = 0
+        self.draw_offer_seat = None
+        self.settle()
+
+    def hidden_fen(self, color: str | None) -> str:
+        """Piece placement with every army except `color` removed.
+
+        Spectators pass None and see no pieces. The clocks and castling
+        rights are blank so the FEN cannot describe the hidden side.
+        """
+        board = self.board.copy(stack=False)
+        keep = None if color is None else (chess.WHITE if color == "white" else chess.BLACK)
+        for square in list(chess.SQUARES):
+            piece = board.piece_at(square)
+            if piece is not None and piece.color != keep:
+                board.remove_piece_at(square)
+        board.castling_rights = chess.BB_EMPTY
+        board.ep_square = None
+        board.turn = chess.WHITE
+        board.halfmove_clock = 0
+        board.fullmove_number = 1
+        return board.fen()
+
+    def arrange_map(self, seat: str) -> dict[str, list[dict]]:
+        if not self.in_setup() or self.ready.get(seat):
+            return {}
+        color = self.color_of(seat)
+        friendly = chess.WHITE if color == "white" else chess.BLACK
+        half = self.half_squares(color)
+        found: dict[str, list[dict]] = {}
+        for src in half:
+            piece = self.board.piece_at(src)
+            if piece is None or piece.color != friendly:
+                continue
+            found[chess.square_name(src)] = [
+                {"to": chess.square_name(dst), "promotion": False, "capture": False}
+                for dst in half
+                if dst != src
+            ]
+        return found
 
     def captured(self) -> dict[str, list[str]]:
         """Pieces each side has taken this game, in the order they were taken."""
@@ -195,6 +293,8 @@ class Game:
     def resign(self, seat: str) -> None:
         if self.over:
             raise GameError("The game is over.")
+        if self.in_setup():
+            raise GameError("Finish arranging first.")
         if seat not in ("a", "b"):
             raise GameError("Spectators can only watch.")
         color = self.color_of(seat)
@@ -205,6 +305,8 @@ class Game:
     def offer_draw(self, seat: str) -> None:
         if self.over:
             raise GameError("The game is over.")
+        if self.in_setup():
+            raise GameError("Finish arranging first.")
         if self.pending:
             raise GameError("Finish your two moves first.")
         if self.draw_offer_seat == seat:

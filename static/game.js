@@ -219,6 +219,7 @@ function renderActions() {
       send({ type: "resign" });
     }, "danger");
   }
+  if (actions.ready) addAction("Ready", () => send({ type: "ready" }), "primary");
   if (actions.restart) addAction("Restart", () => send({ type: "restart" }), "primary");
 }
 
