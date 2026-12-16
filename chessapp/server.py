@@ -10,6 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from chessapp.game import MODES
 from chessapp.rooms import RoomFull, RoomStore
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -107,7 +108,7 @@ async def create_room(request: web.Request) -> web.StreamResponse:
     if not isinstance(payload, dict):
         raise web.HTTPBadRequest(text="Expected JSON")
     mode = payload.get("mode", "standard")
-    if mode not in ("standard", "double", "fog"):
+    if mode not in MODES:
         raise web.HTTPBadRequest(text="Unknown mode.")
     try:
         room = request.app[ROOMS].create(mode)

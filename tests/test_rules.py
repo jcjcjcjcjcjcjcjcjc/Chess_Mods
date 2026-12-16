@@ -451,6 +451,118 @@ class RuleTests(unittest.TestCase):
         self.assertIsNone(quiet.game.fog_board("white").piece_at(chess.D5))
         self.assertNotIn("d5", json.dumps(hidden))
 
+    def formations_room(self):
+        room = Room("4242", "formations")
+        room.game = self.make(picks=("a",), mode="formations")
+        room.seats = {"a": "white", "b": "black"}
+        return room
+
+    def test_formations_hides_each_setup_until_both_are_ready(self):
+        room = self.formations_room()
+        game = room.game
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.move(white, "f1", "a3")
+        game.move(black, "e7", "d5")
+        self.assertEqual(game.board.piece_at(chess.A3).piece_type, chess.BISHOP)
+        self.assertEqual(game.board.piece_at(chess.D5).piece_type, chess.PAWN)
+
+        white_view = room.view("white")
+        black_view = room.view("black")
+        watcher = room.view("watcher")
+        seen_by_white = chess.Board(white_view["fen"])
+        seen_by_black = chess.Board(black_view["fen"])
+        seen_by_watcher = chess.Board(watcher["fen"])
+        self.assertEqual(seen_by_white.piece_at(chess.A3).piece_type, chess.BISHOP)
+        self.assertIsNone(seen_by_white.piece_at(chess.D5))
+        self.assertIsNone(seen_by_white.piece_at(chess.E7))
+        self.assertIsNone(seen_by_black.piece_at(chess.A3))
+        self.assertIsNone(seen_by_black.piece_at(chess.E2))
+        self.assertEqual(seen_by_black.piece_at(chess.D5).piece_type, chess.PAWN)
+        self.assertEqual(seen_by_watcher.occupied, 0)
+        self.assertEqual(watcher["visible"], [])
+        self.assertNotIn("a3", json.dumps(black_view))
+        self.assertNotIn("d5", json.dumps(white_view))
+        self.assertNotIn("a3", json.dumps(watcher))
+        self.assertTrue(white_view["actions"]["ready"])
+        self.assertTrue(black_view["actions"]["move"])
+
+        game.mark_ready(white)
+        still_hidden = room.view("black")
+        self.assertIsNone(chess.Board(still_hidden["fen"]).piece_at(chess.A3))
+        self.assertNotIn("a3", json.dumps(still_hidden))
+        self.assertFalse(room.view("white")["actions"]["ready"])
+        self.assertEqual(room.view("white")["status"], "Waiting for your opponent to be ready.")
+
+    def test_formations_reveals_the_board_when_both_are_ready(self):
+        room = self.formations_room()
+        game = room.game
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.move(white, "f1", "a3")
+        game.move(black, "e7", "d5")
+        game.mark_ready(white)
+        game.mark_ready(black)
+        self.assertFalse(game.setup)
+        self.assertEqual(game.turn_color(), "white")
+        for pid in ("white", "black", "watcher"):
+            view = room.view(pid)
+            board = chess.Board(view["fen"])
+            self.assertEqual(board.piece_at(chess.A3).piece_type, chess.BISHOP)
+            self.assertEqual(board.piece_at(chess.A3).color, chess.WHITE)
+            self.assertEqual(board.piece_at(chess.D5).piece_type, chess.PAWN)
+            self.assertEqual(board.piece_at(chess.D5).color, chess.BLACK)
+            self.assertIsNone(view["visible"])
+            self.assertFalse(view["actions"]["ready"])
+        self.assertTrue(room.view("white")["yourTurn"])
+        self.assertFalse(room.view("black")["yourTurn"])
+        self.assertEqual(room.view("white")["status"], "White to move.")
+        pawn_moves = {item["to"] for item in room.view("white")["legal"]["e2"]}
+        self.assertIn("e4", pawn_moves)
+
+    def test_formations_allows_a_setup_standard_chess_would_forbid(self):
+        game = self.make(mode="formations", picks=("a",))
+        white = game.seat_for("white")
+        self.assertNotIn(chess.Move.from_uci("f1a3"), chess.Board().legal_moves)
+        game.move(white, "f1", "a3")
+        game.move(white, "e2", "e3")
+        game.move(white, "d2", "e4")
+        bishops = [
+            square
+            for square in chess.SQUARES
+            if (piece := game.board.piece_at(square))
+            and piece.color == chess.WHITE
+            and piece.piece_type == chess.BISHOP
+        ]
+        colors = {(chess.square_file(square) + chess.square_rank(square)) % 2 for square in bishops}
+        self.assertEqual(len(bishops), 2)
+        self.assertEqual(colors, {0})
+        for square in (chess.E3, chess.E4):
+            piece = game.board.piece_at(square)
+            self.assertEqual(piece.piece_type, chess.PAWN)
+            self.assertEqual(piece.color, chess.WHITE)
+        with self.assertRaisesRegex(GameError, "half"):
+            game.move(white, "e4", "e5")
+        with self.assertRaisesRegex(GameError, "own pieces"):
+            game.move(white, "d7", "d6")
+
+    def test_formations_starts_without_castling(self):
+        game = self.make(mode="formations", picks=("a",))
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.mark_ready(white)
+        game.mark_ready(black)
+        self.assertEqual(game.board.castling_rights, chess.BB_EMPTY)
+        self.assertNotIn(chess.Move.from_uci("e1g1"), game.board.legal_moves)
+        self.assertNotIn(chess.Move.from_uci("e1c1"), game.board.legal_moves)
+        self.assertIn(chess.Move.from_uci("e2e4"), game.board.legal_moves)
+        with self.assertRaisesRegex(GameError, "Illegal"):
+            game.move(white, "e1", "g1")
+        game.move(white, "e2", "e4")
+        self.assertEqual(game.board.piece_at(chess.E4).piece_type, chess.PAWN)
+        self.assertNotIn(chess.Move.from_uci("e8g8"), game.board.legal_moves)
+        self.assertIn(chess.Move.from_uci("e7e5"), game.board.legal_moves)
+
 
 if __name__ == "__main__":
     unittest.main()
