@@ -190,6 +190,17 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         for ws in (white, black, watcher, newcomer):
             await ws.close()
 
+    async def test_home_and_assets_must_be_revalidated(self):
+        home = await self.client.get("/")
+        html = await home.text()
+        self.assertEqual(home.status, 200)
+        self.assertIn("War of Formations", html)
+        self.assertEqual(home.headers["Cache-Control"], "no-cache")
+        for path in ("/static/home.js", "/static/style.css", "/static/game.js"):
+            asset = await self.client.get(path)
+            self.assertEqual(asset.status, 200)
+            self.assertEqual(asset.headers["Cache-Control"], "no-cache")
+
 
 class StartupTests(unittest.TestCase):
     def test_startup_shows_localhost_and_lan(self):
