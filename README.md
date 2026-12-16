@@ -18,9 +18,11 @@ python -m chessapp
 Startup prints two addresses:
 
 ```text
-On this computer: http://127.0.0.1:8000
-Same Wi-Fi: http://192.168.1.20:8000
+On this computer: http://127.0.0.1:8000/?v=0123456789ab
+Same Wi-Fi: http://192.168.1.20:8000/?v=0123456789ab
 ```
+
+Both links use the same version, taken from the files the server is serving. Open those printed links. A browser that saved an older copy of `http://127.0.0.1:8000` will not reuse it for the versioned link, so this computer and the Wi-Fi address show the same app.
 
 Open the first address on this computer and create a room. The menu beside Create a room chooses Standard, Double Trouble, Fog of War, or War of Formations. Double Trouble gives each turn two moves. Fog of War hides the opponent's half, except the 3 by 3 around each of your pieces, and hides the move log. War of Formations lets each player rearrange their own pieces inside their half; the other formation stays hidden until both press Ready, then the game is standard chess without castling. The room keeps the mode it was created with. The room page shows a 4-digit code, from 0000 to 9999. The other player, on the same Wi-Fi, opens the second address and enters that code. Set `PORT` if 8000 is already in use.
 

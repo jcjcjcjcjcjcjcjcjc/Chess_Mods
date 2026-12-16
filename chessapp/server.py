@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import socket
 import uuid
 from pathlib import Path
@@ -15,6 +17,7 @@ from chessapp.rooms import RoomFull, RoomStore
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "static"
+_STATIC_URL = re.compile(r'(?P<prefix>(?:href|src)=")/static/(?P<name>[^"?]+)"')
 COOKIE = "chess_player"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8000
@@ -28,6 +31,44 @@ CSP = (
     "form-action 'self'; "
     "frame-ancestors 'none'"
 )
+
+
+def static_version() -> str:
+    """Hash of the files the browser loads. A new hash means a new URL."""
+    digest = hashlib.sha256()
+    for path in sorted(item for item in STATIC.rglob("*") if item.is_file()):
+        digest.update(path.relative_to(STATIC).as_posix().encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+STATIC_VERSION = static_version()
+
+
+def versioned_html(name: str) -> str:
+    """Point this page and its assets at STATIC_VERSION.
+
+    A browser can keep an old copy of http://127.0.0.1:8000 from before
+    Cache-Control was sent, and still fetch the current page from the Wi-Fi
+    address, which is a different origin. The versioned URL is not that copy.
+    """
+    text = (STATIC / name).read_text(encoding="utf-8")
+    version = STATIC_VERSION
+    text = text.replace("<html ", f'<html data-asset-version="{version}" ', 1)
+    text = _STATIC_URL.sub(
+        lambda match: f'{match.group("prefix")}/static/{match.group("name")}?v={version}"',
+        text,
+    )
+    return text.replace('href="/"', f'href="/?v={version}"')
+
+
+def html_page(name: str, status: int = 200) -> web.Response:
+    return web.Response(
+        text=versioned_html(name),
+        content_type="text/html",
+        charset="utf-8",
+        status=status,
+    )
 
 
 def parse_pid(value: str | None) -> str | None:
@@ -97,7 +138,7 @@ async def favicon(_request: web.Request) -> web.Response:
 
 
 async def home(request: web.Request) -> web.StreamResponse:
-    response = web.FileResponse(STATIC / "index.html")
+    response = html_page("index.html")
     ensure_player_cookie(request, response)
     return response
 
@@ -124,8 +165,8 @@ async def create_room(request: web.Request) -> web.StreamResponse:
 async def room_page(request: web.Request) -> web.StreamResponse:
     code = request.match_info["code"]
     if request.app[ROOMS].get(code) is None:
-        return web.FileResponse(STATIC / "missing.html", status=404)
-    response = web.FileResponse(STATIC / "room.html")
+        return html_page("missing.html", status=404)
+    response = html_page("room.html")
     ensure_player_cookie(request, response)
     return response
 
@@ -177,9 +218,12 @@ def lan_address() -> str | None:
 
 
 def startup_lines(port: int, lan: str | None) -> list[str]:
-    lines = [f"On this computer: http://127.0.0.1:{port}"]
+    # Same version on both links. Opening the printed link does not reuse a
+    # stale copy of the bare http://127.0.0.1 URL stored by the browser.
+    page = f"/?v={STATIC_VERSION}"
+    lines = [f"On this computer: http://127.0.0.1:{port}{page}"]
     if lan:
-        lines.append(f"Same Wi-Fi: http://{lan}:{port}")
+        lines.append(f"Same Wi-Fi: http://{lan}:{port}{page}")
     else:
         lines.append("No LAN address found. Other devices on this Wi-Fi cannot join.")
     return lines

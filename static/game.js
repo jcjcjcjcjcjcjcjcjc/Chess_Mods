@@ -441,17 +441,22 @@ function send(payload) {
   }
 }
 
+function homePath() {
+  const version = document.documentElement.dataset.assetVersion;
+  return version ? `/?v=${encodeURIComponent(version)}` : "/";
+}
+
 function leaveRoom(event) {
   if (event) event.preventDefault();
   if (leaving) return;
   leaving = true;
   if (!socket || socket.readyState !== WebSocket.OPEN) {
-    window.location.assign("/");
+    window.location.assign(homePath());
     return;
   }
   send({ type: "leave" });
   window.setTimeout(() => {
-    if (window.location.pathname !== "/") window.location.assign("/");
+    if (window.location.pathname !== "/") window.location.assign(homePath());
   }, 400);
 }
 
@@ -473,7 +478,7 @@ function connect() {
       return;
     }
     if (leaving) {
-      window.location.assign("/");
+      window.location.assign(homePath());
       return;
     }
     if (message.type === "state") {
