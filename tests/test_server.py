@@ -6,7 +6,7 @@ import uuid
 
 from aiohttp.test_utils import TestClient, TestServer
 
-from chessapp.server import create_app, startup_lines
+from chessapp.server import STATIC_VERSION, create_app, startup_lines
 
 
 class ServerTests(unittest.IsolatedAsyncioTestCase):
@@ -195,9 +195,11 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         html = await home.text()
         self.assertEqual(home.status, 200)
         self.assertIn("War of Formations", html)
+        self.assertIn(f"/static/home.js?v={STATIC_VERSION}", html)
+        self.assertIn(f'data-asset-version="{STATIC_VERSION}"', html)
         self.assertEqual(home.headers["Cache-Control"], "no-cache")
         for path in ("/static/home.js", "/static/style.css", "/static/game.js"):
-            asset = await self.client.get(path)
+            asset = await self.client.get(f"{path}?v={STATIC_VERSION}")
             self.assertEqual(asset.status, 200)
             self.assertEqual(asset.headers["Cache-Control"], "no-cache")
 
@@ -205,12 +207,13 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 class StartupTests(unittest.TestCase):
     def test_startup_shows_localhost_and_lan(self):
         lines = startup_lines(8000, "192.168.1.20")
-        self.assertEqual(lines[0], "On this computer: http://127.0.0.1:8000")
-        self.assertEqual(lines[1], "Same Wi-Fi: http://192.168.1.20:8000")
+        page = f"/?v={STATIC_VERSION}"
+        self.assertEqual(lines[0], f"On this computer: http://127.0.0.1:8000{page}")
+        self.assertEqual(lines[1], f"Same Wi-Fi: http://192.168.1.20:8000{page}")
 
     def test_startup_still_shows_localhost_without_lan(self):
         lines = startup_lines(8000, None)
-        self.assertEqual(lines[0], "On this computer: http://127.0.0.1:8000")
+        self.assertEqual(lines[0], f"On this computer: http://127.0.0.1:8000/?v={STATIC_VERSION}")
         self.assertIn("No LAN address", lines[1])
 
 
