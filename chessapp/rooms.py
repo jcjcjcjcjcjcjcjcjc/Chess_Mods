@@ -207,6 +207,15 @@ class Room:
             if game.ready.get(seat):
                 return "Waiting for your opponent to be ready."
             return "Arrange your pieces in your half, then press Ready."
+        if game.mode == "puppet":
+            actor = game.mover_color()
+            other = "black" if actor == "white" else "white"
+            name = actor.capitalize()
+            if game.pending:
+                return f"{name} moves a {other} piece."
+            if game.board.is_check():
+                return f"{name} is in check."
+            return f"{name} moves a {actor} piece, then a {other} piece."
         turn = game.turn_color().capitalize()
         if game.mode == "double":
             left = 1 if game.pending else 2
@@ -235,7 +244,7 @@ class Room:
         else:
             draw = "opponent"
         check_sq = game.check_square()
-        in_check = check_sq is not None
+        in_check = check_sq is not None and not (game.mode == "puppet" and game.pending)
         fen = game.board.fen()
         visible = None
         last = game.last_move()
@@ -274,10 +283,10 @@ class Room:
             "spectatorCount": self.spectator_count(),
             "fen": fen,
             "visible": visible,
-            "turn": game.turn_color(),
+            "turn": game.mover_color(),
             "mode": game.mode,
             "modeLabel": MODE_LABELS.get(game.mode, "Standard"),
-            "movesLeft": 1 if game.mode != "double" else (1 if game.pending else 2),
+            "movesLeft": (1 if game.pending else 2) if game.mode in ("double", "puppet") else 1,
             "showMoves": game.mode != "fog",
             "moves": [] if game.mode == "fog" else list(game.log),
             "captured": game.captured(),

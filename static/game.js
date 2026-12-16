@@ -321,7 +321,10 @@ function onPointerDown(event) {
     return;
   }
   const piece = pieces[square];
-  if (!state.actions || !state.actions.move || !isOwn(piece, state.yourColor)) {
+  const allowed = state.mode === "puppet"
+    ? Boolean(state.legal && state.legal[square] && state.legal[square].length)
+    : isOwn(piece, state.yourColor);
+  if (!state.actions || !state.actions.move || !allowed) {
     selected = null;
     paintSelection();
     return;
@@ -403,7 +406,8 @@ function commitMove(from, to) {
 function openPromo(from, to) {
   pendingPromo = { from, to };
   promoPiecesEl.replaceChildren();
-  const color = state.yourColor === "black" ? "b" : "w";
+  const moving = pieces[from] || "";
+  const color = moving && moving === moving.toUpperCase() ? "w" : "b";
   for (const [piece, label] of [["q", "Queen"], ["r", "Rook"], ["b", "Bishop"], ["n", "Knight"]]) {
     const button = document.createElement("button");
     button.type = "button";

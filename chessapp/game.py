@@ -54,12 +54,13 @@ def describe(over: dict | None) -> str:
     return "Game over."
 
 
-MODES = ("standard", "double", "fog", "formations")
+MODES = ("standard", "double", "fog", "formations", "puppet")
 MODE_LABELS = {
     "standard": "Standard",
     "double": "Double Trouble",
     "fog": "Fog of War",
     "formations": "War of Formations",
+    "puppet": "Puppet Master",
 }
 
 
@@ -96,8 +97,14 @@ class Game:
     def turn_color(self) -> str:
         return "white" if self.board.turn == chess.WHITE else "black"
 
+    def mover_color(self) -> str:
+        """Player whose turn it is. In Puppet Master that stays put for both moves."""
+        if self.mode == "puppet" and self.pending:
+            return "black" if self.board.turn == chess.WHITE else "white"
+        return self.turn_color()
+
     def seat_to_move(self) -> str:
-        return self.seat_for(self.turn_color())
+        return self.seat_for(self.mover_color())
 
     def other_seat(self, seat: str) -> str:
         return "b" if seat == "a" else "a"
@@ -142,6 +149,10 @@ class Game:
                 raise GameError("You cannot capture the king.")
             if not self._is_current_legal(move):
                 raise GameError("Illegal move.")
+        elif self.mode == "puppet":
+            legal = self._puppet_second_ok(move) if self.pending else self._puppet_own_ok(move)
+            if not legal:
+                raise GameError("Illegal move.")
         elif move not in self.board.legal_moves:
             raise GameError("Illegal move.")
 
@@ -156,6 +167,18 @@ class Game:
             # unable to replay, so a later repetition check plays this move
             # back as the opponent and recolors the piece.
             self.board.push(chess.Move.null())
+            return
+        if self.mode == "puppet" and self.pending == 0:
+            self.pending = 1
+            return
+        if self.mode == "puppet":
+            self.pending = 0
+            # Hand the next player their own pieces. The null move is on the
+            # stack so repetition can replay it. It is not a piece move, so it
+            # does not count toward the fifty-move clock.
+            self.board.push(chess.Move.null())
+            self.board.halfmove_clock -= 1
+            self.settle()
             return
         self.pending = 0
         self.settle()
@@ -273,6 +296,24 @@ class Game:
         victim = board.piece_at(move.to_square)
         return victim is not None and victim.piece_type == chess.KING
 
+    def _puppet_second_ok(self, move: chess.Move) -> bool:
+        """A normal move of an opponent piece. Their king may be left in check."""
+        return self.board.is_pseudo_legal(move) and not self._captures_king(move)
+
+    def _puppet_own_ok(self, move: chess.Move) -> bool:
+        """A normal move of your own piece that still leaves them a piece to move.
+
+        Pins and check apply here: the move has to leave your own king safe.
+        """
+        board = self.board
+        if not board.is_legal(move) or self._captures_king(move):
+            return False
+        board.push(move)
+        try:
+            return any(self._puppet_second_ok(candidate) for candidate in board.generate_pseudo_legal_moves())
+        finally:
+            board.pop()
+
     def _is_current_legal(self, move: chess.Move) -> bool:
         board = self.board
         if not board.is_legal(move) or self._captures_king(move):
@@ -356,9 +397,32 @@ class Game:
         elif board.halfmove_clock >= 100 and has_pair:
             self.over = {"reason": "fifty_move", "winner": None, "resigned": None}
 
+    def _settle_puppet(self) -> None:
+        if self.pending:
+            return
+        board = self.board
+        has_move = any(
+            self._puppet_own_ok(move) for move in board.generate_pseudo_legal_moves()
+        )
+        in_check = board.is_check()
+        if in_check and not has_move:
+            winner = "black" if board.turn == chess.WHITE else "white"
+            self.over = {"reason": "checkmate", "winner": winner, "resigned": None}
+        elif board.is_insufficient_material():
+            self.over = {"reason": "insufficient_material", "winner": None, "resigned": None}
+        elif not in_check and not has_move:
+            self.over = {"reason": "stalemate", "winner": None, "resigned": None}
+        elif board.is_repetition(3):
+            self.over = {"reason": "threefold", "winner": None, "resigned": None}
+        elif board.halfmove_clock >= 100 and has_move:
+            self.over = {"reason": "fifty_move", "winner": None, "resigned": None}
+
     def settle(self) -> None:
         if self.mode == "double":
             self._settle_double()
+            return
+        if self.mode == "puppet":
+            self._settle_puppet()
             return
         board = self.board
         if board.is_checkmate():
@@ -478,6 +542,19 @@ class Game:
                 for move in self.board.generate_pseudo_legal_moves()
                 if self._is_current_legal(move)
             )
+        elif self.mode == "puppet":
+            if self.pending:
+                candidates = (
+                    move
+                    for move in self.board.generate_pseudo_legal_moves()
+                    if self._puppet_second_ok(move)
+                )
+            else:
+                candidates = (
+                    move
+                    for move in self.board.generate_pseudo_legal_moves()
+                    if self._puppet_own_ok(move)
+                )
         else:
             candidates = self.board.legal_moves
         return self._destinations(candidates, self.board)

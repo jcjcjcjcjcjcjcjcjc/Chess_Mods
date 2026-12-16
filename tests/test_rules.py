@@ -563,6 +563,124 @@ class RuleTests(unittest.TestCase):
         self.assertNotIn(chess.Move.from_uci("e8g8"), game.board.legal_moves)
         self.assertIn(chess.Move.from_uci("e7e5"), game.board.legal_moves)
 
+    def test_puppet_opening_moves_white_pieces_twice_in_a_row(self):
+        game = self.make(mode="puppet", picks=("a",))
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.move(white, "e2", "e4")
+        self.assertEqual(game.pending, 1)
+        self.assertEqual(game.mover_color(), "white")
+        with self.assertRaisesRegex(GameError, "not your turn"):
+            game.move(black, "a7", "a6")
+        game.move(white, "a7", "a6")
+        self.assertEqual(game.pending, 0)
+        self.assertEqual(game.mover_color(), "black")
+        game.move(black, "a6", "a5")
+        game.move(black, "a2", "a3")
+        self.assertEqual(game.mover_color(), "white")
+        game.move(white, "a3", "a4")
+        replay = chess.Board()
+        colors = []
+        for move in game.board.move_stack:
+            if move:
+                colors.append("white" if replay.piece_at(move.from_square).color == chess.WHITE else "black")
+            replay.push(move)
+        self.assertEqual(colors, ["white", "black", "black", "white", "white"])
+        self.assertEqual(game.log, ["e2-e4", "a7-a6", "a6-a5", "a2-a3", "a3-a4"])
+
+    def test_puppet_own_move_must_save_your_king_and_theirs_can_wait(self):
+        pinned = self.make(chess.Board("4r3/8/8/8/8/8/4B3/4K3 w - - 0 1"), mode="puppet", picks=("a",))
+        with self.assertRaisesRegex(GameError, "Illegal"):
+            pinned.move(pinned.seat_for("white"), "e2", "d3")
+
+        board = chess.Board("4k3/4b3/8/8/8/8/4K3/4R3 w - - 0 1")
+        game = self.make(board, mode="puppet", picks=("a",))
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.move(white, "e2", "d2")
+        offered = {item["to"] for item in game.legal_map()["e7"]}
+        self.assertIn("d6", offered)
+        game.move(white, "e7", "d6")
+        self.assertTrue(game.board.is_check())
+        self.assertEqual(game.mover_color(), "black")
+        self.assertIsNone(game.over)
+        with self.assertRaisesRegex(GameError, "Illegal"):
+            game.move(black, "d6", "c5")
+        game.move(black, "e8", "d8")
+        self.assertFalse(game.board.is_check())
+        self.assertEqual(game.pending, 1)
+
+    def test_puppet_checkmate_is_no_own_piece_escape(self):
+        board = chess.Board("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1")
+        game = self.make(board, mode="puppet", picks=("a",))
+        self.assertEqual(game.over["reason"], "checkmate")
+        self.assertEqual(game.over["winner"], "white")
+        self.assertEqual(game.legal_map(), {})
+
+    def test_puppet_stalemate_when_the_side_to_move_has_no_piece_move(self):
+        board = chess.Board("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")
+        game = self.make(board, mode="puppet", picks=("a",))
+        self.assertEqual(game.over["reason"], "stalemate")
+
+    def test_puppet_allows_en_passant_and_castling_and_hides_illegal_moves(self):
+        ep = self.make(chess.Board("4k3/8/8/8/3p4/8/4P3/4K3 w - - 0 1"), mode="puppet", picks=("a",))
+        white = ep.seat_for("white")
+        ep.move(white, "e2", "e4")
+        ep.move(white, "d4", "e3")
+        self.assertIsNone(ep.board.piece_at(chess.E4))
+        self.assertEqual(ep.board.piece_at(chess.E3).piece_type, chess.PAWN)
+        self.assertEqual(ep.board.piece_at(chess.E3).color, chess.BLACK)
+        self.assertEqual(ep.captured()["black"], ["p"])
+
+        castle = self.make(chess.Board("4k3/8/8/8/5r2/8/8/R3K2R w KQ - 0 1"), mode="puppet", picks=("a",))
+        white = castle.seat_for("white")
+        with self.assertRaisesRegex(GameError, "Illegal"):
+            castle.move(white, "e1", "g1")
+        castle.move(white, "e1", "c1")
+        self.assertEqual(castle.board.piece_at(chess.C1).piece_type, chess.KING)
+        self.assertEqual(castle.pending, 1)
+
+        room = Room("4242", "puppet")
+        room.game = self.make(picks=("a",), mode="puppet")
+        room.seats = {"a": "white", "b": "black"}
+        view = room.view("white")
+        self.assertEqual(view["modeLabel"], "Puppet Master")
+        self.assertIn("e2", view["legal"])
+        self.assertNotIn("e7", view["legal"])
+        self.assertNotIn("e7", json.dumps(view["legal"]))
+        room.game.move(room.game.seat_for("white"), "e2", "e4")
+        second = room.view("white")
+        self.assertNotIn("e2", second["legal"])
+        self.assertIn("e7", second["legal"])
+        self.assertIn("e5", {item["to"] for item in second["legal"]["e7"]})
+        self.assertFalse(room.view("black")["yourTurn"])
+        with self.assertRaisesRegex(GameError, "two moves"):
+            room.game.offer_draw(room.game.seat_for("white"))
+
+        promo = self.make(chess.Board("7k/4P3/8/8/8/8/8/4K3 w - - 0 1"), mode="puppet", picks=("a",))
+        promo.move(promo.seat_for("white"), "e7", "e8", "q")
+        self.assertEqual(promo.board.piece_at(chess.E8).piece_type, chess.QUEEN)
+        self.assertEqual(promo.board.piece_at(chess.E8).color, chess.WHITE)
+        self.assertEqual(promo.pending, 1)
+
+    def test_puppet_fifty_move_and_repetition_use_the_turn(self):
+        long = chess.Board()
+        long.halfmove_clock = 100
+        game = self.make(long, mode="puppet", picks=("a",))
+        self.assertEqual(game.over["reason"], "fifty_move")
+
+        game = self.make(mode="puppet", picks=("a",))
+        cycle = [
+            ("g1", "f3"),
+            ("b8", "c6"),
+            ("c6", "b8"),
+            ("f3", "g1"),
+        ]
+        play(game, cycle)
+        self.assertIsNone(game.over)
+        play(game, cycle)
+        self.assertEqual(game.over["reason"], "threefold")
+
 
 if __name__ == "__main__":
     unittest.main()
