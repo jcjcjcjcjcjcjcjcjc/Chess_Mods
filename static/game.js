@@ -210,6 +210,7 @@ function renderActions() {
   actionsEl.replaceChildren();
   resignArmed = false;
   const actions = state.actions || {};
+  if (actions.stop) addAction("Done", () => send({ type: "stop" }), "primary");
   if (actions.offerDraw) addAction("Offer draw", () => send({ type: "offer_draw" }));
   if (actions.answerDraw) {
     addAction("Accept draw", () => send({ type: "accept_draw" }), "primary");
@@ -413,7 +414,8 @@ function onPointerDown(event) {
   }
   shopPick = null;
   const piece = pieces[square];
-  const allowed = state.mode === "puppet"
+  const onlyListed = state.mode === "puppet" || (state.mode === "killstreak" && state.streak);
+  const allowed = onlyListed
     ? Boolean(state.legal && state.legal[square] && state.legal[square].length)
     : isOwn(piece, state.yourColor);
   if (!state.actions || !state.actions.move || !allowed) {

@@ -821,6 +821,195 @@ class RuleTests(unittest.TestCase):
         with self.assertRaisesRegex(GameError, "shop is closed"):
             game.buy(black, "n", "b8")
 
+    def test_killstreak_capture_allows_one_more_move_by_that_piece(self):
+        game = self.make(mode="killstreak", picks=("a",))
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.move(white, "e2", "e4")
+        self.assertIsNone(game.streak)
+        self.assertEqual(game.mover_color(), "black")
+        game.move(black, "d7", "d5")
+        game.move(white, "e4", "d5")
+        self.assertEqual(game.streak, chess.D5)
+        self.assertEqual(game.mover_color(), "white")
+        self.assertEqual(game.board.fullmove_number, 2)
+        self.assertEqual(game.board.halfmove_clock, 0)
+        with self.assertRaisesRegex(GameError, "capturing piece"):
+            game.move(white, "a2", "a3")
+        with self.assertRaisesRegex(GameError, "this turn"):
+            game.offer_draw(white)
+        game.move(white, "d5", "d6")
+        self.assertIsNone(game.streak)
+        self.assertEqual(game.mover_color(), "black")
+        self.assertEqual(game.board.piece_at(chess.D6).piece_type, chess.PAWN)
+        self.assertEqual(game.board.fullmove_number, 2)
+        with self.assertRaisesRegex(GameError, "not your turn"):
+            game.move(white, "d6", "d7")
+
+        room = Room("4242", "killstreak")
+        room.game = self.make(picks=("a",), mode="killstreak")
+        room.seats = {"a": "white", "b": "black"}
+        room.game.move(room.game.seat_for("white"), "e2", "e4")
+        room.game.move(room.game.seat_for("black"), "d7", "d5")
+        room.game.move(room.game.seat_for("white"), "e4", "d5")
+        view = room.view("white")
+        self.assertEqual(view["streak"], "d5")
+        self.assertEqual(set(view["legal"]), {"d5"})
+        self.assertNotIn("e2", json.dumps(view["legal"]))
+        self.assertTrue(view["actions"]["stop"])
+        self.assertIn("press Done", view["status"])
+        self.assertFalse(room.view("black")["yourTurn"])
+
+    def test_killstreak_second_capture_does_not_grant_a_third_move(self):
+        board = chess.Board("4r2k/8/8/4n3/4R3/8/8/4K3 w - - 0 1")
+        game = self.make(board, mode="killstreak", picks=("a",))
+        white = game.seat_for("white")
+        game.move(white, "e4", "e5")
+        self.assertEqual(game.streak, chess.E5)
+        with self.assertRaisesRegex(GameError, "Illegal"):
+            game.move(white, "e5", "d5")
+        game.move(white, "e5", "e8")
+        self.assertIsNone(game.streak)
+        self.assertEqual(game.mover_color(), "black")
+        self.assertEqual(game.board.piece_at(chess.E8).piece_type, chess.ROOK)
+        self.assertEqual(game.board.piece_at(chess.E8).color, chess.WHITE)
+        self.assertIsNone(game.board.piece_at(chess.E5))
+        self.assertEqual(game.captured()["white"], ["n", "r"])
+        with self.assertRaisesRegex(GameError, "not your turn"):
+            game.move(white, "e8", "e7")
+
+    def test_killstreak_can_stop_after_the_capture(self):
+        board = chess.Board("4k3/8/8/3p1p2/8/8/8/3QK3 w - - 0 1")
+        game = self.make(board, mode="killstreak", picks=("a",))
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.move(white, "d1", "d5")
+        self.assertEqual(game.streak, chess.D5)
+        self.assertEqual(game.board.fullmove_number, 1)
+        game.stop_streak(white)
+        self.assertIsNone(game.streak)
+        self.assertEqual(game.mover_color(), "black")
+        self.assertEqual(game.board.piece_at(chess.D5).piece_type, chess.QUEEN)
+        self.assertEqual(game.board.fullmove_number, 1)
+        self.assertEqual(game.board.halfmove_clock, 0)
+        with self.assertRaisesRegex(GameError, "no extra move"):
+            game.stop_streak(black)
+
+        blocked = chess.Board("3RK3/3p4/2P5/8/8/8/8/4k3 w - - 0 1")
+        quiet = self.make(blocked, mode="killstreak", picks=("a",))
+        quiet.move(quiet.seat_for("white"), "c6", "d7")
+        self.assertIsNone(quiet.streak)
+        self.assertEqual(quiet.mover_color(), "black")
+        self.assertEqual(quiet.board.piece_at(chess.D7).piece_type, chess.PAWN)
+
+    def test_killstreak_keeps_castling_en_passant_promotion_and_mate(self):
+        castle = self.make(
+            chess.Board("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"),
+            mode="killstreak",
+            picks=("a",),
+        )
+        castle.move(castle.seat_for("white"), "e1", "g1")
+        self.assertIsNone(castle.streak)
+        self.assertEqual(castle.board.piece_at(chess.G1).piece_type, chess.KING)
+        self.assertEqual(castle.mover_color(), "black")
+
+        ep = self.make(
+            chess.Board("4k3/3p4/8/4P3/8/8/8/4K3 b - - 0 1"),
+            mode="killstreak",
+            picks=("a",),
+        )
+        ep.move(ep.seat_for("black"), "d7", "d5")
+        ep.move(ep.seat_for("white"), "e5", "d6")
+        self.assertEqual(ep.streak, chess.D6)
+        self.assertIsNone(ep.board.piece_at(chess.D5))
+        ep.move(ep.seat_for("white"), "d6", "d7")
+        self.assertEqual(ep.board.piece_at(chess.D7).piece_type, chess.PAWN)
+        self.assertEqual(ep.mover_color(), "black")
+        self.assertEqual(ep.board.fullmove_number, 2)
+
+        promo = self.make(
+            chess.Board("1p2k3/P7/8/8/8/8/8/4K3 w - - 0 1"),
+            mode="killstreak",
+            picks=("a",),
+        )
+        promo.move(promo.seat_for("white"), "a7", "b8", "q")
+        self.assertEqual(promo.board.piece_at(chess.B8).piece_type, chess.QUEEN)
+        self.assertEqual(promo.streak, chess.B8)
+        promo.move(promo.seat_for("white"), "b8", "b7")
+        self.assertEqual(promo.mover_color(), "black")
+        self.assertIsNone(promo.streak)
+
+        mate = self.make(
+            chess.Board("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1"),
+            mode="killstreak",
+            picks=("a",),
+        )
+        self.assertEqual(mate.over["reason"], "checkmate")
+
+        finishing = self.make(
+            chess.Board("7k/6p1/5K2/8/8/6Q1/8/8 w - - 0 1"),
+            mode="killstreak",
+            picks=("a",),
+        )
+        finishing.move(finishing.seat_for("white"), "g3", "g7")
+        self.assertEqual(finishing.streak, chess.G7)
+        self.assertIsNone(finishing.over)
+        finishing.stop_streak(finishing.seat_for("white"))
+        self.assertEqual(finishing.over["reason"], "checkmate")
+        self.assertEqual(finishing.over["winner"], "white")
+
+    def test_killstreak_clocks_repetition_and_fifty_move(self):
+        board = chess.Board("4k3/8/8/8/3p4/2P5/8/4K3 b - - 0 1")
+        game = self.make(board, mode="killstreak", picks=("a",))
+        black = game.seat_for("black")
+        white = game.seat_for("white")
+        game.move(black, "d4", "c3")
+        self.assertEqual(game.streak, chess.C3)
+        self.assertEqual(game.mover_color(), "black")
+        self.assertEqual(game.board.fullmove_number, 1)
+        self.assertEqual(game.board.halfmove_clock, 0)
+        game.move(black, "c3", "c2")
+        self.assertIsNone(game.streak)
+        self.assertEqual(game.mover_color(), "white")
+        self.assertEqual(game.board.fullmove_number, 2)
+        self.assertEqual(game.board.halfmove_clock, 0)
+
+        stopped = self.make(
+            chess.Board("4k3/8/8/8/3p4/2P5/8/4K3 b - - 0 1"),
+            mode="killstreak",
+            picks=("a",),
+        )
+        stopped.move(stopped.seat_for("black"), "d4", "c3")
+        stopped.stop_streak(stopped.seat_for("black"))
+        self.assertEqual(stopped.mover_color(), "white")
+        self.assertEqual(stopped.board.fullmove_number, 2)
+        self.assertEqual(stopped.board.halfmove_clock, 0)
+        self.assertEqual(stopped.board.piece_at(chess.C3).piece_type, chess.PAWN)
+
+        quiet = self.make(
+            chess.Board("4k3/8/8/8/8/8/p7/R3K3 w - - 4 1"),
+            mode="killstreak",
+            picks=("a",),
+        )
+        quiet.move(quiet.seat_for("white"), "a1", "a2")
+        quiet.move(quiet.seat_for("white"), "a2", "a3")
+        self.assertEqual(quiet.board.halfmove_clock, 1)
+        self.assertEqual(quiet.board.fullmove_number, 1)
+        self.assertEqual(quiet.mover_color(), "black")
+
+        long = chess.Board()
+        long.halfmove_clock = 100
+        drawn = self.make(long, mode="killstreak", picks=("a",))
+        self.assertEqual(drawn.over["reason"], "fifty_move")
+
+        cycle = self.make(mode="killstreak", picks=("a",))
+        for _ in range(2):
+            cycle.move(cycle.seat_for("white"), "g1", "f3")
+            cycle.move(cycle.seat_for("black"), "b8", "c6")
+            cycle.move(cycle.seat_for("white"), "f3", "g1")
+            cycle.move(cycle.seat_for("black"), "c6", "b8")
+        self.assertEqual(cycle.over["reason"], "threefold")
+
 
 if __name__ == "__main__":
     unittest.main()
