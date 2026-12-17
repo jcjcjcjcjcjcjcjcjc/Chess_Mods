@@ -312,6 +312,60 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 .status.check { color: var(--check); }
 .status.over { color: var(--pine-deep); }
 
+.shop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+  margin: 0.35rem 0 0.85rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.shop[hidden] { display: none; }
+
+.shop-points {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.shop-pieces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.shop-piece, #shop-sell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-height: 44px;
+  padding: 0.2rem 0.75rem;
+  touch-action: none;
+}
+
+.shop-piece.selected {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.shop-glyph {
+  font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "DejaVu Sans", "Apple Symbols", sans-serif;
+  font-size: 1.35rem;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.shop-meta {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  pointer-events: none;
+}
+
 .layout {
   display: grid;
   grid-template-columns: minmax(0, calc(8 * 72px + 24px)) minmax(220px, 320px);

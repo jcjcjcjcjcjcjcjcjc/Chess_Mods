@@ -16,6 +16,10 @@ const promoCancel = document.getElementById("promo-cancel");
 const toastEl = document.getElementById("toast");
 const leaveEl = document.getElementById("leave");
 const brandEl = document.getElementById("brand");
+const shopEl = document.getElementById("shop");
+const shopPointsEl = document.getElementById("shop-points");
+const shopPiecesEl = document.getElementById("shop-pieces");
+const shopSellEl = document.getElementById("shop-sell");
 
 let state = null;
 let pieces = {};
@@ -28,6 +32,7 @@ let resignArmed = false;
 let pendingPromo = null;
 let leaving = false;
 let sawYourTurn = false;
+let shopPick = null;
 
 codeEl.textContent = code;
 document.title = `Chess · ${code}`;
@@ -49,6 +54,11 @@ boardEl.addEventListener("pointermove", onPointerMove);
 boardEl.addEventListener("pointerup", onPointerUp);
 boardEl.addEventListener("pointercancel", onPointerUp);
 boardEl.addEventListener("contextmenu", (event) => event.preventDefault());
+shopPiecesEl.addEventListener("pointerdown", onShopPointerDown);
+shopPiecesEl.addEventListener("pointermove", onPointerMove);
+shopPiecesEl.addEventListener("pointerup", onPointerUp);
+shopPiecesEl.addEventListener("pointercancel", onPointerUp);
+shopSellEl.addEventListener("click", sellSelected);
 
 function piecesFromFen(fen) {
   const map = {};
@@ -94,9 +104,11 @@ function render() {
   cancelDrag();
   closePromo();
   selected = null;
+  shopPick = null;
   if (!state) return;
   pieces = piecesFromFen(state.fen);
   renderChrome();
+  renderShop();
   renderBoard();
   renderActions();
   renderLog();
@@ -219,7 +231,13 @@ function renderActions() {
       send({ type: "resign" });
     }, "danger");
   }
-  if (actions.ready) addAction("Ready", () => send({ type: "ready" }), "primary");
+  if (actions.ready || actions.showReady) {
+    const ready = addAction("Ready", () => {
+      if (ready.disabled) return;
+      send({ type: "ready" });
+    }, "primary");
+    ready.disabled = !actions.ready;
+  }
   if (actions.restart) addAction("Restart", () => send({ type: "restart" }), "primary");
 }
 
@@ -299,14 +317,78 @@ function legalDest(from, to) {
   return options.find((item) => item.to === to) || null;
 }
 
+function shopItem(id) {
+  const stock = (state && state.chest && state.chest.stock) || [];
+  return stock.find((item) => item.id === id) || null;
+}
+
+function shopSquares(id) {
+  const item = shopItem(id);
+  return item && item.squares ? item.squares : [];
+}
+
+function canSell(square) {
+  return Boolean(state && state.chest && state.chest.sell && state.chest.sell.includes(square));
+}
+
+function renderShop() {
+  const chest = state.chest;
+  shopEl.hidden = !chest;
+  shopSellEl.disabled = true;
+  if (!chest) {
+    shopPointsEl.textContent = "";
+    shopPiecesEl.replaceChildren();
+    return;
+  }
+  shopPointsEl.textContent = `${chest.points} points left`;
+  shopPiecesEl.replaceChildren();
+  const names = { p: "Pawn", n: "Knight", b: "Bishop", r: "Rook", q: "Queen" };
+  for (const item of chest.stock || []) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "shop-piece";
+    button.dataset.shop = item.id;
+    button.dataset.count = String(item.count);
+    button.disabled = !item.squares || !item.squares.length;
+    button.setAttribute(
+      "aria-label",
+      `${names[item.id] || "Piece"}, ${item.cost} points, ${item.count} placed`,
+    );
+    const glyph = document.createElement("span");
+    glyph.className = "shop-glyph";
+    const letter = state.yourColor === "black" ? item.id : item.id.toUpperCase();
+    glyph.textContent = GLYPH[letter] || letter;
+    const meta = document.createElement("span");
+    meta.className = "shop-meta";
+    meta.textContent = item.count ? `${item.cost} · ${item.count}` : String(item.cost);
+    button.append(glyph, meta);
+    shopPiecesEl.append(button);
+  }
+}
+
 function paintSelection() {
+  const targets = shopPick ? shopSquares(shopPick) : null;
   for (const sq of boardEl.querySelectorAll(".sq")) {
     const name = sq.dataset.square;
     sq.classList.toggle("selected", name === selected);
-    const dest = selected ? legalDest(selected, name) : null;
-    sq.classList.toggle("hint", Boolean(dest && !dest.capture));
+    const dest = !shopPick && selected ? legalDest(selected, name) : null;
+    const buy = targets ? targets.includes(name) : false;
+    sq.classList.toggle("hint", buy || Boolean(dest && !dest.capture));
     sq.classList.toggle("capture", Boolean(dest && dest.capture));
   }
+  for (const button of shopPiecesEl.querySelectorAll("[data-shop]")) {
+    button.classList.toggle("selected", button.dataset.shop === shopPick);
+  }
+  shopSellEl.disabled = !canSell(selected);
+}
+
+function sellSelected() {
+  if (!canSell(selected)) return;
+  const from = selected;
+  selected = null;
+  shopPick = null;
+  paintSelection();
+  send({ type: "sell", from });
 }
 
 function onPointerDown(event) {
@@ -315,11 +397,21 @@ function onPointerDown(event) {
   const sq = event.target.closest("[data-square]");
   if (!sq || !state) return;
   const square = sq.dataset.square;
+  if (shopPick && shopSquares(shopPick).includes(square)) {
+    event.preventDefault();
+    const piece = shopPick;
+    shopPick = null;
+    selected = null;
+    paintSelection();
+    send({ type: "buy", piece, to: square });
+    return;
+  }
   if (selected && legalDest(selected, square)) {
     event.preventDefault();
     commitMove(selected, square);
     return;
   }
+  shopPick = null;
   const piece = pieces[square];
   const allowed = state.mode === "puppet"
     ? Boolean(state.legal && state.legal[square] && state.legal[square].length)
@@ -342,12 +434,31 @@ function onPointerDown(event) {
   };
 }
 
+function onShopPointerDown(event) {
+  if (event.button !== undefined && event.button !== 0) return;
+  const button = event.target.closest("[data-shop]");
+  if (!button || button.disabled || !state || !state.chest) return;
+  event.preventDefault();
+  shopPiecesEl.setPointerCapture(event.pointerId);
+  const letter = state.yourColor === "black" ? button.dataset.shop : button.dataset.shop.toUpperCase();
+  drag = {
+    pointerId: event.pointerId,
+    from: null,
+    shop: button.dataset.shop,
+    x: event.clientX,
+    y: event.clientY,
+    moved: false,
+    piece: letter,
+    ghost: null,
+  };
+}
+
 function onPointerMove(event) {
   if (!drag || event.pointerId !== drag.pointerId) return;
   const distance = Math.hypot(event.clientX - drag.x, event.clientY - drag.y);
   if (!drag.moved && distance > 6) {
     drag.moved = true;
-    const origin = boardEl.querySelector(`[data-square="${drag.from}"]`);
+    const origin = drag.from ? boardEl.querySelector(`[data-square="${drag.from}"]`) : null;
     if (origin) origin.classList.add("lift");
     const ghost = document.createElement("div");
     ghost.className = "ghost";
@@ -369,10 +480,26 @@ function onPointerMove(event) {
 function onPointerUp(event) {
   if (!drag || event.pointerId !== drag.pointerId) return;
   const from = drag.from;
+  const shop = drag.shop;
   const moved = drag.moved;
   const x = event.clientX;
   const y = event.clientY;
   cancelDrag();
+  if (shop) {
+    const under = document.elementFromPoint(x, y);
+    const sq = under && under.closest ? under.closest("[data-square]") : null;
+    if (moved && sq && shopSquares(shop).includes(sq.dataset.square)) {
+      shopPick = null;
+      selected = null;
+      paintSelection();
+      send({ type: "buy", piece: shop, to: sq.dataset.square });
+      return;
+    }
+    shopPick = shopPick === shop && !moved ? null : shop;
+    selected = null;
+    paintSelection();
+    return;
+  }
   if (!moved) {
     selected = selected === from ? null : from;
     paintSelection();
@@ -380,6 +507,14 @@ function onPointerUp(event) {
   }
   const under = document.elementFromPoint(x, y);
   const sq = under && under.closest ? under.closest("[data-square]") : null;
+  const ontoShop = under && shopEl.contains(under);
+  if (ontoShop && canSell(from)) {
+    selected = null;
+    shopPick = null;
+    paintSelection();
+    send({ type: "sell", from });
+    return;
+  }
   if (sq && legalDest(from, sq.dataset.square)) commitMove(from, sq.dataset.square);
   else {
     selected = from;

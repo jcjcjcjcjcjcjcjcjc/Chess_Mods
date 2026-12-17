@@ -681,6 +681,146 @@ class RuleTests(unittest.TestCase):
         play(game, cycle)
         self.assertEqual(game.over["reason"], "threefold")
 
+    def chest_room(self):
+        room = Room("4242", "chest")
+        room.game = self.make(picks=("a",), mode="chest")
+        room.seats = {"a": "white", "b": "black"}
+        return room
+
+    def test_chest_shop_hides_the_other_army_and_prices_the_pieces(self):
+        room = self.chest_room()
+        game = room.game
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        self.assertEqual(game.chest_points_left("white"), 39)
+        self.assertEqual(game.board.piece_at(chess.E1).piece_type, chess.KING)
+        self.assertIsNone(game.board.piece_at(chess.E2))
+        self.assertTrue(game.chest_legal("white"))
+
+        white_view = room.view("white")
+        pawn = next(item for item in white_view["chest"]["stock"] if item["id"] == "p")
+        self.assertEqual(pawn["cost"], 1)
+        self.assertIn("a2", pawn["squares"])
+        self.assertNotIn("a1", pawn["squares"])
+        self.assertNotIn("e1", pawn["squares"])
+        self.assertNotIn("a5", pawn["squares"])
+        self.assertEqual(white_view["modeLabel"], "War Chest")
+        self.assertTrue(white_view["actions"]["ready"])
+        self.assertFalse(white_view["actions"]["showReady"])
+        self.assertIn("39 points", white_view["status"])
+
+        game.buy(white, "q", "d4")
+        self.assertEqual(game.chest_points_left("white"), 30)
+        hidden = room.view("black")
+        self.assertIsNone(chess.Board(hidden["fen"]).piece_at(chess.D4))
+        self.assertNotIn("d4", json.dumps(hidden))
+        self.assertIsNone(chess.Board(room.view("watcher")["fen"]).piece_at(chess.D4))
+        self.assertEqual(room.view("white")["chest"]["points"], 30)
+
+        game.sell(white, "d4")
+        self.assertEqual(game.chest_points_left("white"), 39)
+        self.assertIsNone(game.board.piece_at(chess.D4))
+        with self.assertRaisesRegex(GameError, "king stays"):
+            game.sell(white, "e1")
+        with self.assertRaisesRegex(GameError, "taken"):
+            game.buy(white, "n", "e1")
+        with self.assertRaisesRegex(GameError, "rank"):
+            game.buy(white, "p", "a1")
+        with self.assertRaisesRegex(GameError, "rank"):
+            game.buy(black, "p", "a8")
+        with self.assertRaisesRegex(GameError, "half"):
+            game.buy(white, "p", "a5")
+        with self.assertRaisesRegex(GameError, "shop"):
+            game.buy(white, "k", "d1")
+        game.buy(black, "p", "a7")
+        game.move(white, "e1", "d1")
+        self.assertEqual(game.board.piece_at(chess.D1).piece_type, chess.KING)
+        game.buy(white, "p", "a2")
+        with self.assertRaisesRegex(GameError, "rank"):
+            game.move(white, "a2", "a1")
+
+    def test_chest_caps_a_piece_at_twelve_and_refunds_a_sale(self):
+        game = self.make(mode="chest", picks=("a",))
+        white = game.seat_for("white")
+        squares = []
+        for rank in "234":
+            for file in "abcdefgh":
+                squares.append(file + rank)
+        for square in squares[:12]:
+            game.buy(white, "p", square)
+        self.assertEqual(game.chest_counts("white")[chess.PAWN], 12)
+        self.assertEqual(game.chest_points_left("white"), 27)
+        shop = game.chest_shop("white")
+        pawn = next(item for item in shop["stock"] if item["id"] == "p")
+        self.assertEqual(pawn["squares"], [])
+        with self.assertRaisesRegex(GameError, "12"):
+            game.buy(white, "p", "e4")
+        game.sell(white, squares[0])
+        self.assertEqual(game.chest_points_left("white"), 28)
+        self.assertTrue(game.chest_shop("white")["stock"][0]["squares"])
+        queens = ["a1", "b1", "c1", "d1"]
+        fresh = self.make(mode="chest", picks=("a",))
+        seat = fresh.seat_for("white")
+        for square in queens:
+            fresh.buy(seat, "q", square)
+        self.assertEqual(fresh.chest_points_left("white"), 3)
+        with self.assertRaisesRegex(GameError, "points"):
+            fresh.buy(seat, "q", "f1")
+        fresh.buy(seat, "n", "f1")
+        self.assertEqual(fresh.chest_points_left("white"), 0)
+
+    def test_chest_ready_stays_closed_until_the_army_is_legal(self):
+        room = self.chest_room()
+        game = room.game
+        white = game.seat_for("white")
+        game.board.set_piece_at(chess.A1, chess.Piece.from_symbol("P"))
+        self.assertFalse(game.chest_legal("white"))
+        view = room.view("white")
+        self.assertFalse(view["actions"]["ready"])
+        self.assertTrue(view["actions"]["showReady"])
+        with self.assertRaisesRegex(GameError, "rank"):
+            game.mark_ready(white)
+        game.board.remove_piece_at(chess.A1)
+        for square in (chess.A4, chess.B4, chess.C4, chess.D4, chess.F4, chess.G4, chess.H4, chess.A3, chess.B3, chess.C3, chess.D3, chess.E3, chess.F3):
+            game.board.set_piece_at(square, chess.Piece.from_symbol("P"))
+        self.assertEqual(game.chest_counts("white")[chess.PAWN], 13)
+        with self.assertRaisesRegex(GameError, "12"):
+            game.mark_ready(white)
+
+    def test_chest_reveals_both_armies_and_plays_without_castling(self):
+        game = self.make(mode="chest", picks=("a",))
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.mark_ready(white)
+        game.mark_ready(black)
+        self.assertEqual(game.over["reason"], "insufficient_material")
+
+        game = self.make(mode="chest", picks=("a",))
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.buy(white, "p", "e2")
+        game.buy(white, "r", "h1")
+        game.buy(white, "r", "a1")
+        game.buy(black, "p", "e7")
+        self.assertTrue(game.chest_legal("white"))
+        game.mark_ready(white)
+        with self.assertRaisesRegex(GameError, "already ready"):
+            game.buy(white, "n", "b1")
+        hidden = game.hidden_fen("black")
+        self.assertIsNone(chess.Board(hidden).piece_at(chess.E2))
+        game.mark_ready(black)
+        self.assertFalse(game.setup)
+        self.assertEqual(game.turn_color(), "white")
+        self.assertEqual(game.board.castling_rights, chess.BB_EMPTY)
+        self.assertIn(chess.Move.from_uci("e2e4"), game.board.legal_moves)
+        self.assertNotIn(chess.Move.from_uci("e1g1"), game.board.legal_moves)
+        self.assertNotIn(chess.Move.from_uci("e1c1"), game.board.legal_moves)
+        game.move(white, "e2", "e4")
+        self.assertEqual(game.board.piece_at(chess.E4).piece_type, chess.PAWN)
+        self.assertIn(chess.Move.from_uci("e7e5"), game.board.legal_moves)
+        with self.assertRaisesRegex(GameError, "shop is closed"):
+            game.buy(black, "n", "b8")
+
 
 if __name__ == "__main__":
     unittest.main()
