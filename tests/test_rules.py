@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from pathlib import Path
 
 import chess
 
@@ -1218,6 +1219,119 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(mating.over["reason"], "sacrifice")
         self.assertEqual(mating.over["winner"], "black")
         self.assertTrue(mating.board.is_check())
+
+    def test_capturing_the_king_does_not_end_as_stalemate(self):
+        game = self.make(chess.Board("k7/8/8/8/Q7/8/8/4K3 w - - 0 1"), picks=("a",))
+        self.assertIsNone(game.over)
+        before = game.board.fen()
+        with self.assertRaisesRegex(GameError, "king"):
+            game.move(game.seat_for("white"), "a4", "a8")
+        self.assertEqual(game.board.fen(), before)
+        self.assertEqual(game.board.piece_at(chess.A8).piece_type, chess.KING)
+        self.assertIsNone(game.over)
+
+    def test_formations_and_chest_refuse_a_check_on_the_other_king(self):
+        game = self.make(mode="formations", picks=("a",))
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.move(black, "e7", "d6")
+        game.move(white, "d1", "e4")
+        game.mark_ready(white)
+        with self.assertRaisesRegex(GameError, "other king"):
+            game.mark_ready(black)
+        self.assertTrue(game.in_setup())
+        self.assertTrue(game.ready[white])
+        self.assertFalse(game.ready[black])
+        game.move(black, "e8", "d8")
+        game.mark_ready(black)
+        self.assertFalse(game.in_setup())
+        self.assertEqual(game.turn_color(), "white")
+        self.assertFalse(game.board.is_check())
+
+        checked = self.make(mode="chest", picks=("a",))
+        checked.buy(checked.seat_for("black"), "b", "a5")
+        checked.mark_ready(checked.seat_for("white"))
+        checked.mark_ready(checked.seat_for("black"))
+        self.assertFalse(checked.in_setup())
+        self.assertTrue(checked.board.is_check())
+
+        blocked = self.make(mode="chest", picks=("a",))
+        blocked.buy(blocked.seat_for("white"), "q", "e4")
+        blocked.mark_ready(blocked.seat_for("black"))
+        with self.assertRaisesRegex(GameError, "other king"):
+            blocked.mark_ready(blocked.seat_for("white"))
+        self.assertTrue(blocked.in_setup())
+        self.assertFalse(blocked.ready[blocked.seat_for("white")])
+
+    def test_puppet_second_move_cannot_check_your_own_king(self):
+        game = self.make(
+            chess.Board("4k3/8/8/6b1/8/8/4P3/4K3 b - - 0 1"),
+            mode="puppet",
+            picks=("a",),
+        )
+        game.pending = 1
+        white = game.seat_for("white")
+        with self.assertRaisesRegex(GameError, "Illegal"):
+            game.move(white, "g5", "h4")
+        self.assertEqual(game.board.piece_at(chess.G5).piece_type, chess.BISHOP)
+        self.assertEqual(game.pending, 1)
+        self.assertIsNone(game.over)
+        game.move(white, "g5", "f6")
+        self.assertEqual(game.mover_color(), "black")
+        self.assertFalse(game.board.is_check())
+        king = game.board.king(chess.WHITE)
+        self.assertFalse(game.board.is_attacked_by(chess.BLACK, king))
+
+    def test_double_trouble_clocks_count_real_moves_only(self):
+        game = self.make(mode="double", picks=("a",))
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.move(white, "g1", "f3")
+        game.move(white, "b1", "c3")
+        self.assertEqual(game.board.halfmove_clock, 2)
+        self.assertEqual(game.board.fullmove_number, 1)
+        self.assertEqual(game.board.piece_at(chess.F3).color, chess.WHITE)
+        game.move(black, "g8", "f6")
+        game.move(black, "b8", "c6")
+        self.assertEqual(game.board.halfmove_clock, 4)
+        self.assertEqual(game.board.fullmove_number, 3)
+        self.assertEqual(game.board.piece_at(chess.F6).color, chess.BLACK)
+        self.assertIsNone(game.over)
+
+        late = chess.Board()
+        late.halfmove_clock = 97
+        game = self.make(late, mode="double", picks=("a",))
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.move(white, "g1", "f3")
+        game.move(white, "b1", "c3")
+        self.assertIsNone(game.over)
+        self.assertEqual(game.board.halfmove_clock, 99)
+        game.move(black, "g8", "f6")
+        game.move(black, "b8", "c6")
+        self.assertEqual(game.over["reason"], "fifty_move")
+        self.assertEqual(game.board.halfmove_clock, 101)
+
+    def test_promotion_lists_only_pieces_that_are_legal(self):
+        game = self.make(
+            chess.Board("2bk3r/p1p1nP2/nr2p2p/Q5p1/R2P3P/3BP1b1/1p3P2/1NBK4 w - - 10 51"),
+            mode="puppet",
+            picks=("a",),
+        )
+        game.pending = 1
+        offered = {item["to"]: item for item in game.legal_map()["f7"]}
+        self.assertEqual(offered["f8"]["pieces"], ["b", "n"])
+        with self.assertRaisesRegex(GameError, "Illegal"):
+            game.move(game.seat_to_move(), "f7", "f8", "q")
+        self.assertEqual(game.pending, 1)
+        game.move(game.seat_to_move(), "f7", "f8", "n")
+        self.assertEqual(game.board.piece_at(chess.F8).piece_type, chess.KNIGHT)
+        self.assertEqual(game.board.piece_at(chess.F8).color, chess.WHITE)
+
+    def test_board_colors_and_promotion_dialog_stay_put(self):
+        source = (Path(__file__).resolve().parents[1] / "static" / "game.js").read_text()
+        self.assertIn("const light = (file + rank) % 2 === 0;", source)
+        self.assertIn("if (!kept || !kept.promotion) closePromo();", source)
 
 
 if __name__ == "__main__":

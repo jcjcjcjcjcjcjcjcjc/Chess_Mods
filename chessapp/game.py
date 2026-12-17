@@ -204,6 +204,10 @@ class Game:
                 raise GameError("Choose a promotion piece.")
 
         move = chess.Move(from_sq, to_sq, promotion=promo_piece)
+        if self._captures_king(move) and (
+            self.board.is_pseudo_legal(move) or move in self.board.legal_moves
+        ):
+            raise GameError("You cannot capture the king.")
         if self.mode == "double":
             if self._captures_king(move) and self.board.is_pseudo_legal(move):
                 raise GameError("You cannot capture the king.")
@@ -590,7 +594,15 @@ class Game:
                 raise GameError(block)
         self.ready[seat] = True
         if all(self.ready.values()):
+            if self._other_king_already_attacked():
+                self.ready[seat] = False
+                raise GameError("That leaves the other king in check.")
             self._start_formations()
+
+    def _other_king_already_attacked(self) -> bool:
+        """White moves first, so Black's king must not already be attacked."""
+        king = self.board.king(chess.BLACK)
+        return king is not None and self.board.is_attacked_by(chess.WHITE, king)
 
     def _start_formations(self) -> None:
         """Reveal both halves and start a normal game with no castling.
@@ -820,8 +832,19 @@ class Game:
         return victim is not None and victim.piece_type == chess.KING
 
     def _puppet_second_ok(self, move: chess.Move) -> bool:
-        """A normal move of an opponent piece. Their king may be left in check."""
-        return self.board.is_pseudo_legal(move) and not self._captures_king(move)
+        """A normal move of an opponent piece. Their king may be left in check.
+
+        The puppet master's own king still has to be safe. Leaving that king
+        in check and then handing the turn over lets the other side move
+        while it is not their king that is attacked.
+        """
+        if not self.board.is_pseudo_legal(move) or self._captures_king(move):
+            return False
+        self.board.push(move)
+        try:
+            return not self.board.is_check()
+        finally:
+            self.board.pop()
 
     def _puppet_own_ok(self, move: chess.Move) -> bool:
         """A normal move of your own piece that still leaves them a piece to move.
@@ -908,9 +931,42 @@ class Game:
         mode = self.mode
         self.__init__(rng=self.rng, mode=mode)
 
+    def _repair_double_clocks(self) -> None:
+        """The null move that gives the same player a second move is not a ply.
+
+        python-chess still increments the clocks for it, and a repetition
+        check replays that inflated count. Count only the real moves.
+        """
+        moves = list(self.board.move_stack)
+        if not moves:
+            return
+        popped: list[chess.Move] = []
+        while self.board.move_stack:
+            popped.append(self.board.pop())
+        half = self.board.halfmove_clock
+        full = self.board.fullmove_number
+        sim = self.board.copy(stack=False)
+        for move in reversed(popped):
+            self.board.push(move)
+        for move in moves:
+            if not move:
+                sim.push(move)
+                continue
+            mover_black = sim.turn == chess.BLACK
+            captured = sim.is_capture(move)
+            pawn = sim.piece_type_at(move.from_square) == chess.PAWN
+            sim.push(move)
+            half = 0 if captured or pawn else half + 1
+            if mover_black:
+                full += 1
+        self.board.halfmove_clock = half
+        self.board.fullmove_number = full
+
     def _settle_double(self) -> None:
         if self.pending:
             return
+        repeated = self.board.is_repetition(3)
+        self._repair_double_clocks()
         board = self.board
         in_check = board.is_check()
         has_pair = self._has_legal_pair()
@@ -921,7 +977,7 @@ class Game:
             self.over = {"reason": "insufficient_material", "winner": None, "resigned": None}
         elif not in_check and not has_pair:
             self.over = {"reason": "stalemate", "winner": None, "resigned": None}
-        elif board.is_repetition(3):
+        elif repeated:
             self.over = {"reason": "threefold", "winner": None, "resigned": None}
         elif board.halfmove_clock >= 100 and has_pair:
             self.over = {"reason": "fifty_move", "winner": None, "resigned": None}
@@ -1089,13 +1145,22 @@ class Game:
             slot = found.setdefault(src, {})
             current = slot.get(dst)
             if current is None:
-                slot[dst] = {
+                current = {
                     "to": dst,
-                    "promotion": bool(move.promotion),
+                    "promotion": False,
+                    "pieces": [],
                     "capture": board.is_capture(move),
                 }
-            elif move.promotion:
+                slot[dst] = current
+            if move.promotion:
+                symbol = chess.piece_symbol(move.promotion)
+                if symbol not in current["pieces"]:
+                    current["pieces"].append(symbol)
                 current["promotion"] = True
+        order = "qrbn"
+        for dests in found.values():
+            for current in dests.values():
+                current["pieces"] = [piece for piece in order if piece in current["pieces"]]
         return {src: list(dests.values()) for src, dests in found.items()}
 
     def legal_map(self) -> dict[str, list[dict]]:

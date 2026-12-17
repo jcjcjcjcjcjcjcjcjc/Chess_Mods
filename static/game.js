@@ -102,10 +102,20 @@ function makePiece(ch) {
 
 function render() {
   cancelDrag();
-  closePromo();
   selected = null;
   shopPick = null;
-  if (!state) return;
+  if (!state) {
+    closePromo();
+    return;
+  }
+  const kept = pendingPromo && legalDest(pendingPromo.from, pendingPromo.to);
+  if (!kept || !kept.promotion) closePromo();
+  else {
+    const offered = Array.isArray(kept.pieces) && kept.pieces.length
+      ? kept.pieces.join("")
+      : "qrbn";
+    if (pendingPromo.offered !== offered) openPromo(pendingPromo.from, pendingPromo.to, kept.pieces);
+  }
   pieces = piecesFromFen(state.fen);
   renderChrome();
   renderShop();
@@ -165,7 +175,7 @@ function renderBoard() {
     const el = document.createElement("div");
     const file = square.charCodeAt(0) - 97;
     const rank = Number(square[1]);
-    const light = (file + rank) % 2 === 1;
+    const light = (file + rank) % 2 === 0;
     el.className = `sq ${light ? "light" : "dark"}`;
     el.dataset.square = square;
     const fogged = Array.isArray(state.visible) && !state.visible.includes(square);
@@ -562,16 +572,20 @@ function commitMove(from, to) {
   selected = null;
   paintSelection();
   if (!dest) return;
-  if (dest.promotion) openPromo(from, to);
+  if (dest.promotion) openPromo(from, to, dest.pieces);
   else send({ type: "move", from, to });
 }
 
-function openPromo(from, to) {
-  pendingPromo = { from, to };
+function openPromo(from, to, pieceList) {
+  const allowed = Array.isArray(pieceList) && pieceList.length
+    ? pieceList
+    : ["q", "r", "b", "n"];
+  pendingPromo = { from, to, offered: allowed.join("") };
   promoPiecesEl.replaceChildren();
   const moving = pieces[from] || "";
   const color = moving && moving === moving.toUpperCase() ? "w" : "b";
   for (const [piece, label] of [["q", "Queen"], ["r", "Rook"], ["b", "Bishop"], ["n", "Knight"]]) {
+    if (!allowed.includes(piece)) continue;
     const button = document.createElement("button");
     button.type = "button";
     button.className = color === "w" ? "piece-w" : "piece-b";
