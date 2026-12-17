@@ -226,6 +226,15 @@ class Room:
             if game.ready.get(seat):
                 return "Waiting for your opponent to be ready."
             return "Arrange your pieces in your half, then press Ready."
+        if game.mode == "sacrifice":
+            turn = game.turn_color().capitalize()
+            must_capture = any(game.board.is_capture(move) for move in game.board.legal_moves)
+            if game.board.is_check() and must_capture:
+                return f"{turn} is in check and must capture."
+            if game.board.is_check():
+                return f"{turn} is in check."
+            if must_capture:
+                return f"{turn} must capture."
         if game.mode == "killstreak" and game.streak is not None:
             name = game.turn_color().capitalize()
             return f"{name} must move that piece again."

@@ -199,6 +199,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Puppet Master", html)
         self.assertIn("Killstreak", html)
         self.assertIn("Shrinking Field", html)
+        self.assertIn("Sacrifice", html)
         self.assertIn(f"/static/home.js?v={STATIC_VERSION}", html)
         self.assertIn(f'data-asset-version="{STATIC_VERSION}"', html)
         self.assertEqual(home.headers["Cache-Control"], "no-cache")

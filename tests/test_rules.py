@@ -1154,6 +1154,71 @@ class RuleTests(unittest.TestCase):
         self.assertIsNotNone(game.board.king(chess.WHITE))
         self.assertIsNotNone(game.board.king(chess.BLACK))
 
+    def test_sacrifice_requires_a_capture_when_one_is_legal(self):
+        game = self.make(mode="sacrifice", picks=("a",))
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        game.move(white, "e2", "e4")
+        self.assertEqual(game.mover_color(), "black")
+        game.move(black, "d7", "d5")
+        before = game.board.fen()
+        with self.assertRaisesRegex(GameError, "must capture"):
+            game.move(white, "g1", "f3")
+        self.assertEqual(game.board.fen(), before)
+        room = Room("4242", "sacrifice")
+        room.game = game
+        room.seats = {"a": "white", "b": "black"}
+        view = room.view("white")
+        self.assertEqual(set(view["legal"]), {"e4"})
+        self.assertTrue(all(item["capture"] for item in view["legal"]["e4"]))
+        self.assertIn("must capture", view["status"])
+        game.move(white, "e4", "d5")
+        self.assertEqual(game.board.piece_at(chess.D5).color, chess.WHITE)
+        self.assertEqual(game.mover_color(), "black")
+
+        checked = self.make(
+            chess.Board("7k/p7/8/8/7b/5N2/8/4K3 w - - 0 1"),
+            mode="sacrifice",
+            picks=("a",),
+        )
+        self.assertTrue(checked.board.is_check())
+        with self.assertRaisesRegex(GameError, "must capture"):
+            checked.move(checked.seat_for("white"), "e1", "d1")
+        checked.move(checked.seat_for("white"), "f3", "h4")
+        self.assertFalse(checked.board.is_check())
+        self.assertIsNone(checked.over)
+
+        quiet = self.make(
+            chess.Board("4r2k/8/8/8/8/8/P7/4K3 w - - 0 1"),
+            mode="sacrifice",
+            picks=("a",),
+        )
+        self.assertTrue(quiet.board.is_check())
+        quiet.move(quiet.seat_for("white"), "e1", "d1")
+        self.assertEqual(quiet.board.piece_at(chess.D1).piece_type, chess.KING)
+
+    def test_sacrifice_wins_when_only_the_king_remains(self):
+        game = self.make(
+            chess.Board("4k3/8/8/8/8/8/4p3/4K2N w - - 0 1"),
+            mode="sacrifice",
+            picks=("a",),
+        )
+        game.move(game.seat_for("white"), "e1", "e2")
+        self.assertEqual(game.over["reason"], "sacrifice")
+        self.assertEqual(game.over["winner"], "black")
+        self.assertEqual(game.board.piece_at(chess.E2).piece_type, chess.KING)
+        self.assertEqual(chess.popcount(game.board.occupied_co[chess.BLACK]), 1)
+
+        mating = self.make(
+            chess.Board("k1Q5/1p6/K7/8/8/8/8/8 w - - 0 1"),
+            mode="sacrifice",
+            picks=("a",),
+        )
+        mating.move(mating.seat_for("white"), "c8", "b7")
+        self.assertEqual(mating.over["reason"], "sacrifice")
+        self.assertEqual(mating.over["winner"], "black")
+        self.assertTrue(mating.board.is_check())
+
 
 if __name__ == "__main__":
     unittest.main()
