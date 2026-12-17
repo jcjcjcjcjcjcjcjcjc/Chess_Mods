@@ -195,6 +195,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         html = await home.text()
         self.assertEqual(home.status, 200)
         self.assertIn("War of Formations", html)
+        self.assertIn("War Chest", html)
         self.assertIn("Puppet Master", html)
         self.assertIn(f"/static/home.js?v={STATIC_VERSION}", html)
         self.assertIn(f'data-asset-version="{STATIC_VERSION}"', html)

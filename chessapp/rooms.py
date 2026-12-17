@@ -134,6 +134,14 @@ class Room:
             promotion = data.get("promotion")
             self.game.move(seat, str(data.get("from", "")), str(data.get("to", "")), promotion)
             return
+        if kind == "buy":
+            self._require_player(seat)
+            self.game.buy(seat, data.get("piece"), str(data.get("to", "")))  # type: ignore[arg-type]
+            return
+        if kind == "sell":
+            self._require_player(seat)
+            self.game.sell(seat, str(data.get("from", "")))  # type: ignore[arg-type]
+            return
         if kind == "ready":
             self._require_player(seat)
             self.game.mark_ready(seat)  # type: ignore[arg-type]
@@ -202,6 +210,17 @@ class Room:
             return "Waiting for an opponent. Tell them this code."
         if game.in_setup():
             seat = self.seat_of(pid)
+            if game.mode == "chest":
+                if seat is None:
+                    return "Players are building their armies."
+                if game.ready.get(seat):
+                    return "Waiting for your opponent to be ready."
+                color = game.color_of(seat)
+                points = game.chest_points_left(color)
+                block = game.chest_block(color)
+                if block:
+                    return f"{block} {points} points left."
+                return f"Buy pieces in your half, then press Ready. {points} points left."
             if seat is None:
                 return "Players are arranging their pieces."
             if game.ready.get(seat):
@@ -234,6 +253,7 @@ class Room:
         both = self.both_seated()
         over = game.over
         arranging = bool(game.in_setup() and seat and both and not game.ready.get(seat))
+        ready_ok = arranging and (game.mode != "chest" or game.chest_legal(game.color_of(seat)))
         your_turn = arranging or bool(seat and both and not over and not game.in_setup() and game.seat_to_move() == seat)
         if not game.draw_offer_seat or over:
             draw: str | None = None
@@ -248,6 +268,7 @@ class Room:
         fen = game.board.fen()
         visible = None
         last = game.last_move()
+        chest = None
         if game.in_setup():
             check_sq = None
             in_check = False
@@ -257,6 +278,8 @@ class Room:
                 visible = [chess.square_name(square) for square in sorted(half)]
                 fen = game.hidden_fen(your_color)
                 legal = game.arrange_map(seat) if arranging else {}
+                if game.mode == "chest" and arranging:
+                    chest = game.chest_shop(your_color)
             else:
                 visible = []
                 fen = game.hidden_fen(None)
@@ -302,10 +325,12 @@ class Room:
             },
             "drawOffer": draw,
             "legal": legal,
+            "chest": chest,
             "status": self.status_text(pid),
             "actions": {
                 "move": your_turn,
-                "ready": arranging,
+                "ready": ready_ok,
+                "showReady": arranging and not ready_ok,
                 "resign": bool(seat and both and not over and not game.in_setup()),
                 "offerDraw": bool(
                     seat

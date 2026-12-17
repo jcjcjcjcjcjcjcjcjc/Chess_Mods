@@ -54,14 +54,34 @@ def describe(over: dict | None) -> str:
     return "Game over."
 
 
-MODES = ("standard", "double", "fog", "formations", "puppet")
+MODES = ("standard", "double", "fog", "formations", "chest", "puppet")
 MODE_LABELS = {
     "standard": "Standard",
     "double": "Double Trouble",
     "fog": "Fog of War",
     "formations": "War of Formations",
+    "chest": "War Chest",
     "puppet": "Puppet Master",
 }
+CHEST_BUDGET = 39
+CHEST_CAP = 12
+CHEST_COST = {
+    chess.PAWN: 1,
+    chess.KNIGHT: 3,
+    chess.BISHOP: 3,
+    chess.ROOK: 5,
+    chess.QUEEN: 9,
+}
+CHEST_ORDER = (chess.PAWN, chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN)
+CHEST_COST_BY_SYMBOL = {chess.piece_symbol(kind): kind for kind in CHEST_COST}
+
+
+def kings_only_board() -> chess.Board:
+    """One king on e1 and one on e8. War Chest starts from here."""
+    board = chess.Board.empty()
+    board.set_piece_at(chess.E1, chess.Piece.from_symbol("K"))
+    board.set_piece_at(chess.E8, chess.Piece.from_symbol("k"))
+    return board
 
 
 class Game:
@@ -78,11 +98,13 @@ class Game:
         self.pending = 0
         self.taken: dict[str, list[str]] = {"white": [], "black": []}
         self.board = board.copy(stack=True) if board is not None else chess.Board()
+        if mode == "chest" and board is None:
+            self.board = kings_only_board()
         self.log: list[str] = []
         self.white_seat = self.rng.choice(("a", "b"))
         self.draw_offer_seat: str | None = None
         self.over: dict | None = None
-        self.setup = mode == "formations"
+        self.setup = mode in ("formations", "chest")
         self.ready = {"a": False, "b": False}
         self.settle()
 
@@ -110,7 +132,7 @@ class Game:
         return "b" if seat == "a" else "a"
 
     def in_setup(self) -> bool:
-        return self.mode == "formations" and self.setup
+        return self.mode in ("formations", "chest") and self.setup
 
     def half_squares(self, color: str) -> set[int]:
         ranks = range(0, 4) if color == "white" else range(4, 8)
@@ -205,6 +227,14 @@ class Game:
         occupant = self.board.piece_at(to_sq)
         if occupant is not None and occupant.color != friendly:
             raise GameError("You can only move your own pieces.")
+        if self.mode == "chest":
+            if occupant is not None:
+                raise GameError("That square is taken.")
+            if piece.piece_type == chess.PAWN and chess.square_rank(to_sq) in (0, 7):
+                raise GameError("Pawns cannot stand on that rank.")
+            self.board.remove_piece_at(from_sq)
+            self.board.set_piece_at(to_sq, piece)
+            return
         self.board.remove_piece_at(from_sq)
         if occupant is not None:
             self.board.remove_piece_at(to_sq)
@@ -217,12 +247,19 @@ class Game:
             raise GameError("The game is over.")
         if not self.in_setup():
             raise GameError("The game has already started.")
+        if self.mode == "chest":
+            block = self.chest_block(self.color_of(seat))
+            if block:
+                raise GameError(block)
         self.ready[seat] = True
         if all(self.ready.values()):
             self._start_formations()
 
     def _start_formations(self) -> None:
-        """Reveal both formations and start a normal game with no castling."""
+        """Reveal both halves and start a normal game with no castling.
+
+        War of Formations and War Chest both finish setup this way.
+        """
         placement = self.board.board_fen()
         self.board = chess.Board(f"{placement} w - - 0 1")
         self.setup = False
@@ -256,17 +293,166 @@ class Game:
         color = self.color_of(seat)
         friendly = chess.WHITE if color == "white" else chess.BLACK
         half = self.half_squares(color)
+        chest = self.mode == "chest"
         found: dict[str, list[dict]] = {}
         for src in half:
             piece = self.board.piece_at(src)
             if piece is None or piece.color != friendly:
                 continue
-            found[chess.square_name(src)] = [
-                {"to": chess.square_name(dst), "promotion": False, "capture": False}
-                for dst in half
-                if dst != src
-            ]
+            dests = []
+            for dst in half:
+                if dst == src:
+                    continue
+                if chest and self.board.piece_at(dst) is not None:
+                    continue
+                if chest and piece.piece_type == chess.PAWN and chess.square_rank(dst) in (0, 7):
+                    continue
+                dests.append(
+                    {"to": chess.square_name(dst), "promotion": False, "capture": False}
+                )
+            if dests:
+                found[chess.square_name(src)] = dests
         return found
+
+    def buy(self, seat: str, symbol: str, dst: str) -> None:
+        """Place a shop piece on an empty square in your half. It costs points."""
+        self._require_chest_shop(seat)
+        key = symbol.lower() if isinstance(symbol, str) else ""
+        kind = CHEST_COST_BY_SYMBOL.get(key)
+        if kind is None:
+            raise GameError("Choose a piece from the shop.")
+        try:
+            to_sq = chess.parse_square(dst)
+        except (ValueError, TypeError):
+            raise GameError("Illegal move.") from None
+        color = self.color_of(seat)
+        if to_sq not in self.half_squares(color):
+            raise GameError("Stay inside your half.")
+        if self.board.piece_at(to_sq) is not None:
+            raise GameError("That square is taken.")
+        if kind == chess.PAWN and chess.square_rank(to_sq) in (0, 7):
+            raise GameError("Pawns cannot stand on that rank.")
+        counts = self.chest_counts(color)
+        if counts[kind] >= CHEST_CAP:
+            raise GameError("You can only have 12 of those.")
+        if CHEST_COST[kind] > self.chest_points_left(color):
+            raise GameError("Not enough points.")
+        friendly = chess.WHITE if color == "white" else chess.BLACK
+        self.board.set_piece_at(to_sq, chess.Piece(kind, friendly))
+
+    def sell(self, seat: str, src: str) -> None:
+        """Return one of your placed pieces, other than the king, for its points."""
+        self._require_chest_shop(seat)
+        try:
+            from_sq = chess.parse_square(src)
+        except (ValueError, TypeError):
+            raise GameError("Illegal move.") from None
+        color = self.color_of(seat)
+        friendly = chess.WHITE if color == "white" else chess.BLACK
+        piece = self.board.piece_at(from_sq)
+        if piece is None or piece.color != friendly or from_sq not in self.half_squares(color):
+            raise GameError("You can only sell your own pieces.")
+        if piece.piece_type == chess.KING:
+            raise GameError("The king stays.")
+        self.board.remove_piece_at(from_sq)
+
+    def _require_chest_shop(self, seat: str) -> None:
+        if self.over:
+            raise GameError("The game is over.")
+        if self.mode != "chest" or not self.in_setup():
+            raise GameError("The shop is closed.")
+        if seat not in ("a", "b"):
+            raise GameError("Spectators can only watch.")
+        if self.ready.get(seat):
+            raise GameError("You are already ready.")
+
+    def chest_counts(self, color: str) -> dict[int, int]:
+        friendly = chess.WHITE if color == "white" else chess.BLACK
+        counts = {kind: 0 for kind in (*CHEST_COST, chess.KING)}
+        for square in chess.SQUARES:
+            piece = self.board.piece_at(square)
+            if piece is None or piece.color != friendly:
+                continue
+            counts[piece.piece_type] = counts.get(piece.piece_type, 0) + 1
+        return counts
+
+    def chest_spent(self, color: str) -> int:
+        counts = self.chest_counts(color)
+        return sum(CHEST_COST[kind] * counts[kind] for kind in CHEST_COST)
+
+    def chest_points_left(self, color: str) -> int:
+        return CHEST_BUDGET - self.chest_spent(color)
+
+    def chest_block(self, color: str) -> str | None:
+        """Why this army cannot press Ready, or None when it can."""
+        friendly = chess.WHITE if color == "white" else chess.BLACK
+        half = self.half_squares(color)
+        counts = {kind: 0 for kind in (*CHEST_COST, chess.KING)}
+        outside = False
+        pawn_rank = False
+        for square in chess.SQUARES:
+            piece = self.board.piece_at(square)
+            if piece is None or piece.color != friendly:
+                continue
+            counts[piece.piece_type] = counts.get(piece.piece_type, 0) + 1
+            if square not in half:
+                outside = True
+            if piece.piece_type == chess.PAWN and chess.square_rank(square) in (0, 7):
+                pawn_rank = True
+        if counts.get(chess.KING) != 1:
+            return "Each army keeps its king."
+        if self.chest_spent(color) > CHEST_BUDGET:
+            return "That army costs more than 39 points."
+        if any(counts[kind] > CHEST_CAP for kind in CHEST_COST):
+            return "You can only have 12 of one piece."
+        if pawn_rank:
+            return "Pawns cannot stand on that rank."
+        if outside:
+            return "Stay inside your half."
+        return None
+
+    def chest_legal(self, color: str) -> bool:
+        return self.chest_block(color) is None
+
+    def chest_shop(self, color: str) -> dict:
+        """What this player may buy or sell. Squares are the only legal drops."""
+        counts = self.chest_counts(color)
+        left = self.chest_points_left(color)
+        half = self.half_squares(color)
+        empty = [square for square in sorted(half) if self.board.piece_at(square) is None]
+        stock = []
+        for kind in CHEST_ORDER:
+            count = counts[kind]
+            squares: list[str] = []
+            if count < CHEST_CAP and left >= CHEST_COST[kind]:
+                for square in empty:
+                    if kind == chess.PAWN and chess.square_rank(square) in (0, 7):
+                        continue
+                    squares.append(chess.square_name(square))
+            stock.append(
+                {
+                    "id": chess.piece_symbol(kind),
+                    "cost": CHEST_COST[kind],
+                    "count": count,
+                    "squares": squares,
+                }
+            )
+        friendly = chess.WHITE if color == "white" else chess.BLACK
+        sell = [
+            chess.square_name(square)
+            for square in sorted(half)
+            if (piece := self.board.piece_at(square))
+            and piece.color == friendly
+            and piece.piece_type != chess.KING
+        ]
+        return {
+            "points": left,
+            "budget": CHEST_BUDGET,
+            "cap": CHEST_CAP,
+            "legal": self.chest_legal(color),
+            "stock": stock,
+            "sell": sell,
+        }
 
     def captured(self) -> dict[str, list[str]]:
         """Pieces each side has taken this game, in the order they were taken."""
@@ -418,6 +604,8 @@ class Game:
             self.over = {"reason": "fifty_move", "winner": None, "resigned": None}
 
     def settle(self) -> None:
+        if self.in_setup():
+            return
         if self.mode == "double":
             self._settle_double()
             return
