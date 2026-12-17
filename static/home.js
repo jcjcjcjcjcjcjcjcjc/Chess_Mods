@@ -1,18 +1,36 @@
 const createButton = document.getElementById("create");
-const modeSelect = document.getElementById("mode");
+const modeButtons = [...document.querySelectorAll(".mode-choice")];
 const joinForm = document.getElementById("join");
 const joinInput = document.getElementById("join-code");
 const error = document.getElementById("home-error");
+let selectedMode = "standard";
+
+function selectMode(mode) {
+  selectedMode = mode;
+  for (const button of modeButtons) {
+    const on = button.dataset.mode === mode;
+    button.classList.toggle("is-selected", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+}
+
+for (const button of modeButtons) {
+  button.addEventListener("click", () => selectMode(button.dataset.mode));
+}
+
+function setModesDisabled(disabled) {
+  createButton.disabled = disabled;
+  for (const button of modeButtons) button.disabled = disabled;
+}
 
 createButton.addEventListener("click", async () => {
   error.textContent = "";
-  createButton.disabled = true;
-  modeSelect.disabled = true;
+  setModesDisabled(true);
   try {
     const response = await fetch("/api/rooms", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: modeSelect.value }),
+      body: JSON.stringify({ mode: selectedMode }),
     });
     if (!response.ok) {
       throw new Error("create failed");
@@ -23,8 +41,7 @@ createButton.addEventListener("click", async () => {
     }
     window.location.href = data.path;
   } catch (_err) {
-    createButton.disabled = false;
-    modeSelect.disabled = false;
+    setModesDisabled(false);
     error.textContent = "Could not create a room. Try again.";
   }
 });

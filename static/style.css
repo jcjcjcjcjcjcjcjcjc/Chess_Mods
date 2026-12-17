@@ -107,22 +107,56 @@ a:focus-visible {
   background: var(--pine-deep);
 }
 
-.create-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.6rem;
+.mode-menu {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.55rem;
+  margin: 0 0 0.85rem;
 }
 
-.create-row select {
-  font: inherit;
-  font-size: 1rem;
+.mode-choice {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  text-align: left;
   color: var(--ink);
   background: #fffaf3;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 0.75rem 1rem;
-  max-width: 100%;
+  border-radius: 16px;
+  padding: 0.7rem 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.mode-choice.is-selected {
+  background: var(--pine);
+  color: #f6f1e6;
+  border-color: var(--pine);
+}
+
+.mode-name,
+.mode-blurb {
+  display: block;
+}
+
+.mode-name {
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.mode-blurb {
+  margin-top: 0.2rem;
+  font-size: 0.86rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.mode-choice.is-selected .mode-blurb {
+  color: rgba(246, 241, 230, 0.86);
+}
+
+#create {
+  margin-top: 0.15rem;
 }
 
 .join {
@@ -713,11 +747,12 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
     padding-bottom: max(2.5rem, env(safe-area-inset-bottom));
   }
   .log { max-height: 40vh; }
+  .mode-menu { grid-template-columns: 1fr; }
   .actions button,
   .join-row button,
   button.primary,
   a.primary,
-  .create-row select {
+  .mode-choice {
     min-height: 44px;
   }
 }
