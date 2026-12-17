@@ -51,10 +51,14 @@ def describe(over: dict | None) -> str:
         return f"{who} resigns. {winner} wins."
     if reason == "agreement":
         return "Draw by agreement."
+    if reason == "field":
+        if winner:
+            return f"{winner} wins. The other king was off the board."
+        return "Draw. Both kings were off the board."
     return "Game over."
 
 
-MODES = ("standard", "double", "fog", "formations", "chest", "puppet", "killstreak")
+MODES = ("standard", "double", "fog", "formations", "chest", "puppet", "killstreak", "shrink")
 MODE_LABELS = {
     "standard": "Standard",
     "double": "Double Trouble",
@@ -63,6 +67,7 @@ MODE_LABELS = {
     "chest": "War Chest",
     "puppet": "Puppet Master",
     "killstreak": "Killstreak",
+    "shrink": "Shrinking Field",
 }
 CHEST_BUDGET = 39
 CHEST_CAP = 12
@@ -75,6 +80,32 @@ CHEST_COST = {
 }
 CHEST_ORDER = (chess.PAWN, chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN)
 CHEST_COST_BY_SYMBOL = {chess.piece_symbol(kind): kind for kind in CHEST_COST}
+
+
+def shrink_bounds(plies: int) -> tuple[int, int, int, int]:
+    """Inclusive file and rank bounds after this many half-moves.
+
+    The first drop is the a and h files, then rank 1 and rank 8, then the
+    b and g files, then rank 2 and rank 7. A 4 by 4 board does not shrink.
+    """
+    file_lo, file_hi = 0, 7
+    rank_lo, rank_hi = 0, 7
+    if plies >= 10:
+        file_lo, file_hi = 1, 6
+    if plies >= 20:
+        rank_lo, rank_hi = 1, 6
+    if plies >= 30:
+        file_lo, file_hi = 2, 5
+    if plies >= 40:
+        rank_lo, rank_hi = 2, 5
+    return file_lo, file_hi, rank_lo, rank_hi
+
+
+def _inside(square: int, bounds: tuple[int, int, int, int]) -> bool:
+    file_lo, file_hi, rank_lo, rank_hi = bounds
+    file = chess.square_file(square)
+    rank = chess.square_rank(square)
+    return file_lo <= file <= file_hi and rank_lo <= rank <= rank_hi
 
 
 def kings_only_board() -> chess.Board:
@@ -178,9 +209,22 @@ class Game:
             if not legal:
                 raise GameError("Illegal move.")
         elif self.mode == "killstreak":
-            if self.streak is not None and from_sq != self.streak:
-                raise GameError("Only the capturing piece may move again.")
-            if move not in self.board.legal_moves:
+            if not self._killstreak_ok(move):
+                if (
+                    self.streak is not None
+                    and from_sq != self.streak
+                    and move in self.board.legal_moves
+                ):
+                    raise GameError("Only the capturing piece may move again.")
+                if (
+                    self.streak is None
+                    and move in self.board.legal_moves
+                    and self.board.is_capture(move)
+                ):
+                    raise GameError("That piece cannot move again after that capture.")
+                raise GameError("Illegal move.")
+        elif self.mode == "shrink":
+            if not self._shrink_ok(move):
                 raise GameError("Illegal move.")
         elif move not in self.board.legal_moves:
             raise GameError("Illegal move.")
@@ -215,38 +259,218 @@ class Game:
         if self.mode == "killstreak":
             continuing = self.streak is not None
             self.streak = None
-            if not continuing and streak_capture:
-                self._offer_streak(to_sq)
+            if not continuing and streak_capture and self._capture_has_follow(to_sq):
+                self.board.push(chess.Move.null())
+                self._repair_clocks()
+                self.streak = to_sq
                 return
             self.settle()
+            return
+        if self.mode == "shrink":
+            self._shrink_after_move()
             return
         self.pending = 0
         self.settle()
 
-    def stop_streak(self, seat: str) -> None:
-        """Decline the optional extra move after a capture."""
-        if self.over:
-            raise GameError("The game is over.")
-        if self.streak is None:
-            raise GameError("There is no extra move to stop.")
-        if seat != self.seat_to_move():
-            raise GameError("It's not your turn.")
-        self.draw_offer_seat = None
-        self._finish_streak()
+    def _killstreak_ok(self, move: chess.Move) -> bool:
+        """A normal legal move. A capture must leave that piece a second move.
 
-    def _offer_streak(self, square: int) -> None:
-        """Let the piece that just captured move once more, or end the turn."""
+        The capture still stands when it is already checkmate or stalemate and
+        the piece has no second move. Otherwise that capture is rejected.
+        """
+        if move not in self.board.legal_moves:
+            return False
+        if self.streak is not None:
+            return (
+                move.from_square == self.streak
+                and move in self.board.legal_moves
+                and not self._captures_king(move)
+            )
+        if not self.board.is_capture(move):
+            return True
+        return self._capture_outcome(move) in ("follow", "over")
+
+    def _capture_outcome(self, move: chess.Move) -> str:
+        board = self.board.copy(stack=False)
+        board.push(move)
+        board.push(chess.Move.null())
+        # Giving the turn back can leave the opponent in check. In that
+        # illegal position python-chess will offer capturing their king.
+        if any(
+            item.from_square == move.to_square and not self._king_on(board, item)
+            for item in board.legal_moves
+        ):
+            return "follow"
+        board.pop()
+        if board.is_checkmate() or board.is_stalemate():
+            return "over"
+        return "reject"
+
+    def _king_on(self, board: chess.Board, move: chess.Move) -> bool:
+        victim = board.piece_at(move.to_square)
+        return victim is not None and victim.piece_type == chess.KING
+
+    def _capture_has_follow(self, square: int) -> bool:
+        """The capture is already on the board. Peek at that piece's next move."""
         self.board.push(chess.Move.null())
-        self._repair_clocks()
-        if any(move.from_square == square for move in self.board.legal_moves):
-            self.streak = square
+        try:
+            return any(
+                move.from_square == square and not self._king_on(self.board, move)
+                for move in self.board.legal_moves
+            )
+        finally:
+            self.board.pop()
+
+    def _ply_count(self) -> int:
+        return sum(1 for move in self.board.move_stack if move)
+
+    def _shrink_ok(self, move: chess.Move) -> bool:
+        if move not in self.board.legal_moves:
+            return False
+        bounds = shrink_bounds(self._ply_count())
+        return _inside(move.from_square, bounds) and _inside(move.to_square, bounds)
+
+    def _shrink_after_move(self) -> None:
+        removed = self._strip_outside(self._ply_count())
+        for piece in removed:
+            if piece.piece_type == chess.KING:
+                continue
+            beneficiary = "black" if piece.color == chess.WHITE else "white"
+            self.taken[beneficiary].append(chess.piece_symbol(piece.piece_type))
+        self._settle_shrink()
+
+    def _strip_outside(self, plies: int) -> list[chess.Piece]:
+        """Take every piece outside the field off the board. Idempotent."""
+        bounds = shrink_bounds(plies)
+        removed: list[chess.Piece] = []
+        for square in chess.SQUARES:
+            if _inside(square, bounds):
+                continue
+            # Board.remove_piece_at clears the move stack. The base call keeps it,
+            # so the ply count and the last move survive the shrink.
+            piece = chess.BaseBoard.remove_piece_at(self.board, square)
+            if piece is not None:
+                removed.append(piece)
+        self._fix_castling()
+        self._fix_ep(bounds)
+        return removed
+
+    def _fix_castling(self) -> None:
+        board = self.board
+        rights = board.castling_rights
+        for square, color in (
+            (chess.A1, chess.WHITE),
+            (chess.H1, chess.WHITE),
+            (chess.A8, chess.BLACK),
+            (chess.H8, chess.BLACK),
+        ):
+            piece = board.piece_at(square)
+            if piece is None or piece.piece_type != chess.ROOK or piece.color != color:
+                rights &= ~(1 << square)
+        if board.king(chess.WHITE) != chess.E1:
+            rights &= ~chess.BB_RANK_1
+        if board.king(chess.BLACK) != chess.E8:
+            rights &= ~chess.BB_RANK_8
+        board.castling_rights = rights
+
+    def _fix_ep(self, bounds: tuple[int, int, int, int]) -> None:
+        ep = self.board.ep_square
+        if ep is None:
             return
-        self._finish_streak()
+        pawn_sq = ep + 8 if self.board.turn == chess.BLACK else ep - 8
+        piece = self.board.piece_at(pawn_sq) if 0 <= pawn_sq < 64 else None
+        mover = not self.board.turn
+        if (
+            not _inside(ep, bounds)
+            or piece is None
+            or piece.piece_type != chess.PAWN
+            or piece.color != mover
+            or not _inside(pawn_sq, bounds)
+        ):
+            self.board.ep_square = None
 
-    def _finish_streak(self) -> None:
-        self.streak = None
-        self.board.push(chess.Move.null())
-        self.settle()
+    def _field_kings(self) -> bool:
+        """End the game when a shrink leaves a king outside. True if it ended."""
+        white_king = self.board.king(chess.WHITE)
+        black_king = self.board.king(chess.BLACK)
+        if white_king is None and black_king is None:
+            self.over = {"reason": "field", "winner": None, "resigned": None}
+            return True
+        if white_king is None:
+            self.over = {"reason": "field", "winner": "black", "resigned": None}
+            return True
+        if black_king is None:
+            self.over = {"reason": "field", "winner": "white", "resigned": None}
+            return True
+        return False
+
+    def _replay_shrink(self) -> bool:
+        """Rebuild the field from the move stack and report threefold repetition.
+
+        Removed pieces are not chess moves, so a normal replay would put them
+        back. Strip the field after every ply, then leave that position up.
+        """
+        moves = list(self.board.move_stack)
+        while self.board.move_stack:
+            self.board.pop()
+        self._strip_outside(0)
+        seen: dict[tuple, int] = {self._position_key(): 1}
+        found = False
+        for index, move in enumerate(moves, start=1):
+            self.board.push(move)
+            self._strip_outside(index)
+            key = self._position_key()
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] >= 3:
+                found = True
+        return found
+
+    def _position_key(self) -> tuple:
+        board = self.board
+        return (board.board_fen(), board.turn, board.castling_rights, board.ep_square)
+
+    def field_state(self) -> dict | None:
+        if self.mode != "shrink":
+            return None
+        plies = self._ply_count()
+        file_lo, file_hi, rank_lo, rank_hi = shrink_bounds(plies)
+        current = (file_lo, file_hi, rank_lo, rank_hi)
+        nxt = None
+        for threshold in (10, 20, 30, 40):
+            if plies < threshold:
+                nxt = shrink_bounds(threshold)
+                break
+        drop: list[str] = []
+        if nxt is not None:
+            for square in chess.SQUARES:
+                if _inside(square, current) and not _inside(square, nxt):
+                    drop.append(chess.square_name(square))
+        return {
+            "left": chess.FILE_NAMES[file_lo],
+            "right": chess.FILE_NAMES[file_hi],
+            "bottom": str(rank_lo + 1),
+            "top": str(rank_hi + 1),
+            "drop": drop,
+        }
+
+    def _settle_shrink(self) -> None:
+        repeated = self._replay_shrink()
+        if self._field_kings():
+            return
+        board = self.board
+        has_move = any(self._shrink_ok(move) for move in board.legal_moves)
+        in_check = board.is_check()
+        if in_check and not has_move:
+            winner = "black" if board.turn == chess.WHITE else "white"
+            self.over = {"reason": "checkmate", "winner": winner, "resigned": None}
+        elif board.is_insufficient_material():
+            self.over = {"reason": "insufficient_material", "winner": None, "resigned": None}
+        elif not in_check and not has_move:
+            self.over = {"reason": "stalemate", "winner": None, "resigned": None}
+        elif repeated:
+            self.over = {"reason": "threefold", "winner": None, "resigned": None}
+        elif board.halfmove_clock >= 100 and has_move:
+            self.over = {"reason": "fifty_move", "winner": None, "resigned": None}
 
     def _repair_clocks(self) -> None:
         """Null moves stay on the stack so repetition replay keeps piece colors.
@@ -703,13 +927,31 @@ class Game:
         if self.mode == "puppet":
             self._settle_puppet()
             return
+        if self.mode == "shrink":
+            self._settle_shrink()
+            return
         board = self.board
-        repeated = False
         if self.mode == "killstreak":
+            if self.streak is not None:
+                return
             # Repetition replays the stack and rebuilds clocks from the null
             # bookkeeping moves. Record the result, then put the clocks back.
             repeated = board.is_repetition(3)
             self._repair_clocks()
+            has_move = any(self._killstreak_ok(move) for move in board.legal_moves)
+            in_check = board.is_check()
+            if in_check and not has_move:
+                winner = "black" if board.turn == chess.WHITE else "white"
+                self.over = {"reason": "checkmate", "winner": winner, "resigned": None}
+            elif board.is_insufficient_material():
+                self.over = {"reason": "insufficient_material", "winner": None, "resigned": None}
+            elif not in_check and not has_move:
+                self.over = {"reason": "stalemate", "winner": None, "resigned": None}
+            elif repeated:
+                self.over = {"reason": "threefold", "winner": None, "resigned": None}
+            elif board.halfmove_clock >= 100 and has_move:
+                self.over = {"reason": "fifty_move", "winner": None, "resigned": None}
+            return
         if board.is_checkmate():
             winner = "black" if board.turn == chess.WHITE else "white"
             self.over = {"reason": "checkmate", "winner": winner, "resigned": None}
@@ -717,7 +959,7 @@ class Game:
             self.over = {"reason": "insufficient_material", "winner": None, "resigned": None}
         elif board.is_stalemate():
             self.over = {"reason": "stalemate", "winner": None, "resigned": None}
-        elif repeated or (self.mode != "killstreak" and board.is_repetition(3)):
+        elif board.is_repetition(3):
             self.over = {"reason": "threefold", "winner": None, "resigned": None}
         elif board.is_fifty_moves():
             self.over = {"reason": "fifty_move", "winner": None, "resigned": None}
@@ -827,9 +1069,20 @@ class Game:
                 for move in self.board.generate_pseudo_legal_moves()
                 if self._is_current_legal(move)
             )
-        elif self.mode == "killstreak" and self.streak is not None:
+        elif self.mode == "killstreak":
+            if self.streak is not None:
+                candidates = (
+                    move
+                    for move in self.board.legal_moves
+                    if move.from_square == self.streak and not self._captures_king(move)
+                )
+            else:
+                candidates = (
+                    move for move in list(self.board.legal_moves) if self._killstreak_ok(move)
+                )
+        elif self.mode == "shrink":
             candidates = (
-                move for move in self.board.legal_moves if move.from_square == self.streak
+                move for move in list(self.board.legal_moves) if self._shrink_ok(move)
             )
         elif self.mode == "puppet":
             if self.pending:

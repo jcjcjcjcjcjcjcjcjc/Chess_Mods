@@ -437,6 +437,21 @@ button, .link-row button, .join-row button, .actions button, .dialog button {
 .sq.check.light { background: #e8b2aa; }
 .sq.check.dark { background: #b94a42; }
 
+.sq.gone {
+  background: #1b2420;
+}
+
+.drop-mark {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: rgba(163, 32, 32, 0.45);
+  box-shadow: inset 0 0 0 3px #8d1c1c;
+}
+
+.coord { z-index: 2; }
+
 .sq.fog .piece { display: none; }
 
 /* A real element on each unseen square. The old full-board sheet was

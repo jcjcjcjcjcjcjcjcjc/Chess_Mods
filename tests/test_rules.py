@@ -5,7 +5,7 @@ import unittest
 
 import chess
 
-from chessapp.game import Game, GameError
+from chessapp.game import Game, GameError, shrink_bounds
 from chessapp.rooms import Room
 
 
@@ -856,8 +856,9 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(view["streak"], "d5")
         self.assertEqual(set(view["legal"]), {"d5"})
         self.assertNotIn("e2", json.dumps(view["legal"]))
-        self.assertTrue(view["actions"]["stop"])
-        self.assertIn("press Done", view["status"])
+        self.assertNotIn("stop", view["actions"])
+        self.assertFalse(view["actions"]["offerDraw"])
+        self.assertIn("must move that piece again", view["status"])
         self.assertFalse(room.view("black")["yourTurn"])
 
     def test_killstreak_second_capture_does_not_grant_a_third_move(self):
@@ -878,29 +879,41 @@ class RuleTests(unittest.TestCase):
         with self.assertRaisesRegex(GameError, "not your turn"):
             game.move(white, "e8", "e7")
 
-    def test_killstreak_can_stop_after_the_capture(self):
-        board = chess.Board("4k3/8/8/3p1p2/8/8/8/3QK3 w - - 0 1")
-        game = self.make(board, mode="killstreak", picks=("a",))
-        white = game.seat_for("white")
-        black = game.seat_for("black")
-        game.move(white, "d1", "d5")
-        self.assertEqual(game.streak, chess.D5)
-        self.assertEqual(game.board.fullmove_number, 1)
-        game.stop_streak(white)
-        self.assertIsNone(game.streak)
-        self.assertEqual(game.mover_color(), "black")
-        self.assertEqual(game.board.piece_at(chess.D5).piece_type, chess.QUEEN)
-        self.assertEqual(game.board.fullmove_number, 1)
-        self.assertEqual(game.board.halfmove_clock, 0)
-        with self.assertRaisesRegex(GameError, "no extra move"):
-            game.stop_streak(black)
-
+    def test_killstreak_rejects_a_capture_that_cannot_be_followed(self):
         blocked = chess.Board("3RK3/3p4/2P5/8/8/8/8/4k3 w - - 0 1")
         quiet = self.make(blocked, mode="killstreak", picks=("a",))
-        quiet.move(quiet.seat_for("white"), "c6", "d7")
+        before = quiet.board.fen()
+        with self.assertRaisesRegex(GameError, "cannot move again"):
+            quiet.move(quiet.seat_for("white"), "c6", "d7")
+        self.assertEqual(quiet.board.fen(), before)
         self.assertIsNone(quiet.streak)
-        self.assertEqual(quiet.mover_color(), "black")
-        self.assertEqual(quiet.board.piece_at(chess.D7).piece_type, chess.PAWN)
+
+        mate = self.make(
+            chess.Board("2kR4/3pK3/1QP5/8/8/8/8/8 w - - 0 1"),
+            mode="killstreak",
+            picks=("a",),
+        )
+        mate.move(mate.seat_for("white"), "c6", "d7")
+        self.assertIsNone(mate.streak)
+        self.assertEqual(mate.over["reason"], "checkmate")
+        self.assertEqual(mate.over["winner"], "white")
+
+        stalemate = self.make(
+            chess.Board("k7/P1K5/pQ6/1P6/8/8/8/8 w - - 0 1"),
+            mode="killstreak",
+            picks=("a",),
+        )
+        stalemate.move(stalemate.seat_for("white"), "b5", "a6")
+        self.assertIsNone(stalemate.streak)
+        self.assertEqual(stalemate.over["reason"], "stalemate")
+
+        trapped = self.make(
+            chess.Board("4k3/8/8/8/8/2n5/PPB5/rKN5 w - - 0 1"),
+            mode="killstreak",
+            picks=("a",),
+        )
+        self.assertEqual(trapped.over["reason"], "checkmate")
+        self.assertEqual(trapped.over["winner"], "black")
 
     def test_killstreak_keeps_castling_en_passant_promotion_and_mate(self):
         castle = self.make(
@@ -954,9 +967,9 @@ class RuleTests(unittest.TestCase):
         finishing.move(finishing.seat_for("white"), "g3", "g7")
         self.assertEqual(finishing.streak, chess.G7)
         self.assertIsNone(finishing.over)
-        finishing.stop_streak(finishing.seat_for("white"))
-        self.assertEqual(finishing.over["reason"], "checkmate")
-        self.assertEqual(finishing.over["winner"], "white")
+        finishing.move(finishing.seat_for("white"), "g7", "g8")
+        self.assertIsNone(finishing.streak)
+        self.assertEqual(finishing.mover_color(), "black")
 
     def test_killstreak_clocks_repetition_and_fifty_move(self):
         board = chess.Board("4k3/8/8/8/3p4/2P5/8/4K3 b - - 0 1")
@@ -973,18 +986,6 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(game.mover_color(), "white")
         self.assertEqual(game.board.fullmove_number, 2)
         self.assertEqual(game.board.halfmove_clock, 0)
-
-        stopped = self.make(
-            chess.Board("4k3/8/8/8/3p4/2P5/8/4K3 b - - 0 1"),
-            mode="killstreak",
-            picks=("a",),
-        )
-        stopped.move(stopped.seat_for("black"), "d4", "c3")
-        stopped.stop_streak(stopped.seat_for("black"))
-        self.assertEqual(stopped.mover_color(), "white")
-        self.assertEqual(stopped.board.fullmove_number, 2)
-        self.assertEqual(stopped.board.halfmove_clock, 0)
-        self.assertEqual(stopped.board.piece_at(chess.C3).piece_type, chess.PAWN)
 
         quiet = self.make(
             chess.Board("4k3/8/8/8/8/8/p7/R3K3 w - - 4 1"),
@@ -1009,6 +1010,149 @@ class RuleTests(unittest.TestCase):
             cycle.move(cycle.seat_for("white"), "f3", "g1")
             cycle.move(cycle.seat_for("black"), "c6", "b8")
         self.assertEqual(cycle.over["reason"], "threefold")
+
+    def test_shrinking_field_drops_edges_on_a_schedule(self):
+        self.assertEqual(shrink_bounds(0), (0, 7, 0, 7))
+        self.assertEqual(shrink_bounds(9), (0, 7, 0, 7))
+        self.assertEqual(shrink_bounds(10), (1, 6, 0, 7))
+        self.assertEqual(shrink_bounds(19), (1, 6, 0, 7))
+        self.assertEqual(shrink_bounds(20), (1, 6, 1, 6))
+        self.assertEqual(shrink_bounds(30), (2, 5, 1, 6))
+        self.assertEqual(shrink_bounds(40), (2, 5, 2, 5))
+        self.assertEqual(shrink_bounds(80), (2, 5, 2, 5))
+
+        room = Room("4242", "shrink")
+        room.game = self.make(picks=("a",), mode="shrink")
+        room.seats = {"a": "white", "b": "black"}
+        opening = room.view("white")["field"]
+        self.assertEqual(opening["left"], "a")
+        self.assertEqual(opening["right"], "h")
+        self.assertIn("a1", opening["drop"])
+        self.assertIn("h8", opening["drop"])
+        self.assertNotIn("e4", opening["drop"])
+
+        game = room.game
+        white = game.seat_for("white")
+        black = game.seat_for("black")
+        moves = [
+            (white, "e2", "e4"),
+            (black, "e7", "e5"),
+            (white, "g1", "f3"),
+            (black, "b8", "c6"),
+            (white, "f1", "c4"),
+            (black, "g8", "f6"),
+            (white, "d2", "d3"),
+            (black, "d7", "d6"),
+            (white, "c2", "c3"),
+            (black, "b7", "b6"),
+        ]
+        for seat, src, dst in moves:
+            game.move(seat, src, dst)
+        self.assertIsNone(game.over)
+        self.assertIsNone(game.board.piece_at(chess.A1))
+        self.assertIsNone(game.board.piece_at(chess.H8))
+        self.assertIsNone(game.board.piece_at(chess.A2))
+        self.assertEqual(game.board.piece_at(chess.E1).piece_type, chess.KING)
+        self.assertEqual(game.board.piece_at(chess.E8).piece_type, chess.KING)
+        self.assertIn("r", game.captured()["white"])
+        self.assertIn("r", game.captured()["black"])
+        field = room.view("white")["field"]
+        self.assertEqual((field["left"], field["right"], field["bottom"], field["top"]), ("b", "g", "1", "8"))
+        self.assertIn("b1", field["drop"])
+        self.assertIn("g8", field["drop"])
+        self.assertNotIn("a1", field["drop"])
+        self.assertNotIn("e4", field["drop"])
+        with self.assertRaisesRegex(GameError, "Illegal"):
+            game.move(white, "f3", "h4")
+        self.assertEqual(game.board.piece_at(chess.F3).piece_type, chess.KNIGHT)
+
+    def test_shrinking_field_kings_outside_lose_or_draw(self):
+        lost = self.make(
+            chess.Board("1n2k3/8/8/8/8/8/K7/1N6 w - - 0 1"),
+            mode="shrink",
+            picks=("a",),
+        )
+        sequence = [
+            ("white", "b1", "c3"),
+            ("black", "b8", "c6"),
+            ("white", "c3", "e4"),
+            ("black", "c6", "e5"),
+            ("white", "e4", "c5"),
+            ("black", "e5", "c4"),
+            ("white", "c5", "a4"),
+            ("black", "c4", "a3"),
+            ("white", "a4", "b6"),
+            ("black", "a3", "b5"),
+        ]
+        for color, src, dst in sequence:
+            lost.move(lost.seat_for(color), src, dst)
+        self.assertEqual(lost.over["reason"], "field")
+        self.assertEqual(lost.over["winner"], "black")
+        self.assertIsNone(lost.board.king(chess.WHITE))
+        self.assertIsNotNone(lost.board.king(chess.BLACK))
+
+        drawn = self.make(
+            chess.Board("7k/8/n7/8/8/8/K7/1N6 w - - 0 1"),
+            mode="shrink",
+            picks=("a",),
+        )
+        both = [
+            ("white", "b1", "c3"),
+            ("black", "a6", "c5"),
+            ("white", "c3", "e4"),
+            ("black", "c5", "e6"),
+            ("white", "e4", "c5"),
+            ("black", "e6", "g5"),
+            ("white", "c5", "e6"),
+            ("black", "g5", "e4"),
+            ("white", "e6", "c7"),
+            ("black", "e4", "c3"),
+        ]
+        for color, src, dst in both:
+            drawn.move(drawn.seat_for(color), src, dst)
+        self.assertEqual(drawn.over["reason"], "field")
+        self.assertIsNone(drawn.over["winner"])
+        self.assertIsNone(drawn.board.king(chess.WHITE))
+        self.assertIsNone(drawn.board.king(chess.BLACK))
+
+    def test_shrinking_field_reaches_four_by_four_and_stops(self):
+        game = self.make(
+            chess.Board("8/8/2pk4/8/8/2PK4/8/8 w - - 0 1"),
+            mode="shrink",
+            picks=("a",),
+        )
+        # Kings stay inside c-f and ranks 3-6. The pawns stay, so the game
+        # does not end as insufficient material while the field shrinks.
+        seq = [
+            "d3d4", "d6e6", "d4c5", "e6e5", "c5c4", "e5e4", "c4c5", "e4f5",
+            "c5d6", "f5f4", "d6e6", "f4e4", "e6f6", "e4d3", "f6f5", "d3e3",
+            "f5e5", "e3d3", "e5f4", "d3c4", "f4f5", "c4d5", "f5f6", "d5e4",
+            "f6e6", "e4f3", "e6f6", "f3f4", "f6e6", "f4e4", "e6f6", "e4d3",
+            "f6e5", "d3c4", "e5f6", "c4d5", "f6f5", "d5d6", "f5f4", "d6c5",
+            "f4e3", "c5c4",
+        ]
+        expected = {
+            10: ("b", "g", "1", "8", 12),
+            20: ("b", "g", "2", "7", 12),
+            30: ("c", "f", "2", "7", 8),
+            40: ("c", "f", "3", "6", 0),
+            42: ("c", "f", "3", "6", 0),
+        }
+        for index, uci in enumerate(seq, start=1):
+            game.move(game.seat_for(game.mover_color()), uci[:2], uci[2:])
+            if index in expected:
+                left, right, bottom, top, drops = expected[index]
+                field = game.field_state()
+                self.assertIsNone(game.over)
+                self.assertEqual(
+                    (field["left"], field["right"], field["bottom"], field["top"]),
+                    (left, right, bottom, top),
+                )
+                self.assertEqual(len(field["drop"]), drops)
+        self.assertEqual(game.board.piece_at(chess.C3).piece_type, chess.PAWN)
+        self.assertEqual(game.board.piece_at(chess.C6).piece_type, chess.PAWN)
+        self.assertIsNotNone(game.board.king(chess.WHITE))
+        self.assertIsNotNone(game.board.king(chess.BLACK))
 
 
 if __name__ == "__main__":

@@ -158,6 +158,8 @@ function noteTurnBlink() {
 function renderBoard() {
   const orientation = state.orientation === "black" ? "black" : "white";
   const squares = squareOrder(orientation);
+  const field = state.field || null;
+  const drop = new Set(field && Array.isArray(field.drop) ? field.drop : []);
   boardEl.replaceChildren();
   squares.forEach((square) => {
     const el = document.createElement("div");
@@ -167,15 +169,28 @@ function renderBoard() {
     el.className = `sq ${light ? "light" : "dark"}`;
     el.dataset.square = square;
     const fogged = Array.isArray(state.visible) && !state.visible.includes(square);
+    const gone = field ? !squareInField(square, field) : false;
     if (fogged) el.classList.add("fog");
-    if (!fogged && state.lastMove && (state.lastMove.from === square || state.lastMove.to === square)) {
+    if (gone) el.classList.add("gone");
+    if (drop.has(square)) el.classList.add("doom");
+    if (!fogged && !gone && state.lastMove && (state.lastMove.from === square || state.lastMove.to === square)) {
       el.classList.add("last");
     }
     if (state.checkSquare === square) el.classList.add("check");
-    const piece = fogged ? null : pieces[square];
+    const piece = fogged || gone ? null : pieces[square];
     if (piece) el.append(makePiece(piece));
-    const leftFile = orientation === "black" ? "h" : "a";
-    const bottomRank = orientation === "black" ? "8" : "1";
+    if (drop.has(square)) {
+      const mark = document.createElement("span");
+      mark.className = "drop-mark";
+      mark.setAttribute("aria-hidden", "true");
+      el.append(mark);
+    }
+    const leftFile = field
+      ? (orientation === "black" ? field.right : field.left)
+      : (orientation === "black" ? "h" : "a");
+    const bottomRank = field
+      ? (orientation === "black" ? field.top : field.bottom)
+      : (orientation === "black" ? "8" : "1");
     if (square[0] === leftFile) {
       const rankLabel = document.createElement("span");
       rankLabel.className = "coord rank";
@@ -194,9 +209,19 @@ function renderBoard() {
       cover.setAttribute("aria-hidden", "true");
       el.append(cover);
     }
-    el.setAttribute("aria-label", fogged ? "hidden" : squareLabel(square, piece));
+    const label = fogged ? "hidden" : gone ? "off the board" : squareLabel(square, piece);
+    el.setAttribute("aria-label", drop.has(square) ? `${label}, drops next` : label);
     boardEl.append(el);
   });
+}
+
+function squareInField(square, field) {
+  const file = square.charCodeAt(0);
+  const rank = Number(square[1]);
+  return file >= field.left.charCodeAt(0)
+    && file <= field.right.charCodeAt(0)
+    && rank >= Number(field.bottom)
+    && rank <= Number(field.top);
 }
 
 function squareLabel(square, piece) {
@@ -210,7 +235,6 @@ function renderActions() {
   actionsEl.replaceChildren();
   resignArmed = false;
   const actions = state.actions || {};
-  if (actions.stop) addAction("Done", () => send({ type: "stop" }), "primary");
   if (actions.offerDraw) addAction("Offer draw", () => send({ type: "offer_draw" }));
   if (actions.answerDraw) {
     addAction("Accept draw", () => send({ type: "accept_draw" }), "primary");
