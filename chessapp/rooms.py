@@ -146,10 +146,6 @@ class Room:
             self._require_player(seat)
             self.game.mark_ready(seat)  # type: ignore[arg-type]
             return
-        if kind == "stop":
-            self._require_player(seat)
-            self.game.stop_streak(seat)  # type: ignore[arg-type]
-            return
         if kind == "resign":
             self._require_player(seat)
             self.game.resign(seat)  # type: ignore[arg-type]
@@ -232,7 +228,7 @@ class Room:
             return "Arrange your pieces in your half, then press Ready."
         if game.mode == "killstreak" and game.streak is not None:
             name = game.turn_color().capitalize()
-            return f"{name} may move that piece again, or press Done."
+            return f"{name} must move that piece again."
         if game.mode == "puppet":
             actor = game.mover_color()
             other = "black" if actor == "white" else "white"
@@ -317,6 +313,7 @@ class Room:
             "mode": game.mode,
             "modeLabel": MODE_LABELS.get(game.mode, "Standard"),
             "streak": None if game.streak is None else chess.square_name(game.streak),
+            "field": game.field_state(),
             "movesLeft": (1 if game.pending else 2) if game.mode in ("double", "puppet") else 1,
             "showMoves": game.mode != "fog",
             "moves": [] if game.mode == "fog" else list(game.log),
@@ -337,7 +334,6 @@ class Room:
             "status": self.status_text(pid),
             "actions": {
                 "move": your_turn,
-                "stop": bool(your_turn and game.streak is not None),
                 "ready": ready_ok,
                 "showReady": arranging and not ready_ok,
                 "resign": bool(seat and both and not over and not game.in_setup()),
@@ -347,6 +343,7 @@ class Room:
                     and not over
                     and not game.in_setup()
                     and game.pending == 0
+                    and game.streak is None
                     and game.draw_offer_seat is None
                 ),
                 "answerDraw": bool(
@@ -355,6 +352,7 @@ class Room:
                     and not over
                     and not game.in_setup()
                     and game.pending == 0
+                    and game.streak is None
                     and game.draw_offer_seat not in (None, seat)
                 ),
                 "restart": bool(seat and over),
