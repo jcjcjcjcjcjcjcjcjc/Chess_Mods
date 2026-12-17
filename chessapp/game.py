@@ -54,7 +54,7 @@ def describe(over: dict | None) -> str:
     return "Game over."
 
 
-MODES = ("standard", "double", "fog", "formations", "chest", "puppet")
+MODES = ("standard", "double", "fog", "formations", "chest", "puppet", "killstreak")
 MODE_LABELS = {
     "standard": "Standard",
     "double": "Double Trouble",
@@ -62,6 +62,7 @@ MODE_LABELS = {
     "formations": "War of Formations",
     "chest": "War Chest",
     "puppet": "Puppet Master",
+    "killstreak": "Killstreak",
 }
 CHEST_BUDGET = 39
 CHEST_CAP = 12
@@ -104,6 +105,7 @@ class Game:
         self.white_seat = self.rng.choice(("a", "b"))
         self.draw_offer_seat: str | None = None
         self.over: dict | None = None
+        self.streak: int | None = None
         self.setup = mode in ("formations", "chest")
         self.ready = {"a": False, "b": False}
         self.settle()
@@ -175,9 +177,17 @@ class Game:
             legal = self._puppet_second_ok(move) if self.pending else self._puppet_own_ok(move)
             if not legal:
                 raise GameError("Illegal move.")
+        elif self.mode == "killstreak":
+            if self.streak is not None and from_sq != self.streak:
+                raise GameError("Only the capturing piece may move again.")
+            if move not in self.board.legal_moves:
+                raise GameError("Illegal move.")
         elif move not in self.board.legal_moves:
             raise GameError("Illegal move.")
 
+        streak_capture = (
+            self.mode == "killstreak" and self.streak is None and self.board.is_capture(move)
+        )
         self._remember_capture(move)
         self.draw_offer_seat = None
         self.board.push(move)
@@ -202,8 +212,83 @@ class Game:
             self.board.halfmove_clock -= 1
             self.settle()
             return
+        if self.mode == "killstreak":
+            continuing = self.streak is not None
+            self.streak = None
+            if not continuing and streak_capture:
+                self._offer_streak(to_sq)
+                return
+            self.settle()
+            return
         self.pending = 0
         self.settle()
+
+    def stop_streak(self, seat: str) -> None:
+        """Decline the optional extra move after a capture."""
+        if self.over:
+            raise GameError("The game is over.")
+        if self.streak is None:
+            raise GameError("There is no extra move to stop.")
+        if seat != self.seat_to_move():
+            raise GameError("It's not your turn.")
+        self.draw_offer_seat = None
+        self._finish_streak()
+
+    def _offer_streak(self, square: int) -> None:
+        """Let the piece that just captured move once more, or end the turn."""
+        self.board.push(chess.Move.null())
+        self._repair_clocks()
+        if any(move.from_square == square for move in self.board.legal_moves):
+            self.streak = square
+            return
+        self._finish_streak()
+
+    def _finish_streak(self) -> None:
+        self.streak = None
+        self.board.push(chess.Move.null())
+        self.settle()
+
+    def _repair_clocks(self) -> None:
+        """Null moves stay on the stack so repetition replay keeps piece colors.
+
+        python-chess counts those nulls as plies and may rebuild the clocks
+        while checking repetition. Restore the clocks a normal game would
+        have: nulls are not plies, and a streak is still one turn.
+        """
+        moves = list(self.board.move_stack)
+        if not moves:
+            return
+        popped: list[chess.Move] = []
+        while self.board.move_stack:
+            popped.append(self.board.pop())
+        half = self.board.halfmove_clock
+        full = self.board.fullmove_number
+        sim = self.board.copy(stack=False)
+        for move in reversed(popped):
+            self.board.push(move)
+        for index, move in enumerate(moves):
+            if not move:
+                # A null after another null hands the finished turn over.
+                # The null right after a capture only gives that piece its turn back.
+                handing_over = (
+                    index > 0 and not moves[index - 1] and sim.turn == chess.BLACK
+                )
+                sim.push(move)
+                if handing_over:
+                    full += 1
+                continue
+            mover_black = sim.turn == chess.BLACK
+            captured = sim.is_capture(move)
+            pawn = sim.piece_type_at(move.from_square) == chess.PAWN
+            sim.push(move)
+            half = 0 if captured or pawn else half + 1
+            continued = (
+                captured and index + 1 < len(moves) and not moves[index + 1]
+            )
+            if mover_black and not continued:
+                full += 1
+        self.board.halfmove_clock = half
+        self.board.fullmove_number = full
 
     def _arrange(self, seat: str, src: str, dst: str) -> None:
         """Slide one of your pieces anywhere inside your half. Not a chess move."""
@@ -534,6 +619,8 @@ class Game:
             raise GameError("The game is over.")
         if self.in_setup():
             raise GameError("Finish arranging first.")
+        if self.streak is not None:
+            raise GameError("Finish this turn first.")
         if self.pending:
             raise GameError("Finish your two moves first.")
         if self.draw_offer_seat == seat:
@@ -545,6 +632,8 @@ class Game:
     def accept_draw(self, seat: str) -> None:
         if self.over:
             raise GameError("The game is over.")
+        if self.streak is not None:
+            raise GameError("Finish this turn first.")
         if self.pending:
             raise GameError("Finish your two moves first.")
         if not self.draw_offer_seat or self.draw_offer_seat == seat:
@@ -555,6 +644,8 @@ class Game:
     def decline_draw(self, seat: str) -> None:
         if self.over:
             raise GameError("The game is over.")
+        if self.streak is not None:
+            raise GameError("Finish this turn first.")
         if self.pending:
             raise GameError("Finish your two moves first.")
         if not self.draw_offer_seat or self.draw_offer_seat == seat:
@@ -613,6 +704,12 @@ class Game:
             self._settle_puppet()
             return
         board = self.board
+        repeated = False
+        if self.mode == "killstreak":
+            # Repetition replays the stack and rebuilds clocks from the null
+            # bookkeeping moves. Record the result, then put the clocks back.
+            repeated = board.is_repetition(3)
+            self._repair_clocks()
         if board.is_checkmate():
             winner = "black" if board.turn == chess.WHITE else "white"
             self.over = {"reason": "checkmate", "winner": winner, "resigned": None}
@@ -620,7 +717,7 @@ class Game:
             self.over = {"reason": "insufficient_material", "winner": None, "resigned": None}
         elif board.is_stalemate():
             self.over = {"reason": "stalemate", "winner": None, "resigned": None}
-        elif board.is_repetition(3):
+        elif repeated or (self.mode != "killstreak" and board.is_repetition(3)):
             self.over = {"reason": "threefold", "winner": None, "resigned": None}
         elif board.is_fifty_moves():
             self.over = {"reason": "fifty_move", "winner": None, "resigned": None}
@@ -729,6 +826,10 @@ class Game:
                 move
                 for move in self.board.generate_pseudo_legal_moves()
                 if self._is_current_legal(move)
+            )
+        elif self.mode == "killstreak" and self.streak is not None:
+            candidates = (
+                move for move in self.board.legal_moves if move.from_square == self.streak
             )
         elif self.mode == "puppet":
             if self.pending:
