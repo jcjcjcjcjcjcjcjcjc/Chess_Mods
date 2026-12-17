@@ -55,10 +55,14 @@ def describe(over: dict | None) -> str:
         if winner:
             return f"{winner} wins. The other king was off the board."
         return "Draw. Both kings were off the board."
+    if reason == "sacrifice":
+        if winner:
+            return f"{winner} wins. Only the king remains."
+        return "Draw. Both sides have only a king."
     return "Game over."
 
 
-MODES = ("standard", "double", "fog", "formations", "chest", "puppet", "killstreak", "shrink")
+MODES = ("standard", "double", "fog", "formations", "chest", "puppet", "killstreak", "shrink", "sacrifice")
 MODE_LABELS = {
     "standard": "Standard",
     "double": "Double Trouble",
@@ -68,6 +72,7 @@ MODE_LABELS = {
     "puppet": "Puppet Master",
     "killstreak": "Killstreak",
     "shrink": "Shrinking Field",
+    "sacrifice": "Sacrifice",
 }
 CHEST_BUDGET = 39
 CHEST_CAP = 12
@@ -226,6 +231,11 @@ class Game:
         elif self.mode == "shrink":
             if not self._shrink_ok(move):
                 raise GameError("Illegal move.")
+        elif self.mode == "sacrifice":
+            if not self._sacrifice_ok(move):
+                if move in self.board.legal_moves:
+                    raise GameError("You must capture.")
+                raise GameError("Illegal move.")
         elif move not in self.board.legal_moves:
             raise GameError("Illegal move.")
 
@@ -271,6 +281,24 @@ class Game:
             return
         self.pending = 0
         self.settle()
+
+    def _sacrifice_ok(self, move: chess.Move) -> bool:
+        """Standard legal moves. A capture is required when one is legal.
+
+        That includes a capture that escapes check. A non-capture is allowed
+        only when no capture gets out of check, or when none is available.
+        """
+        if move not in self.board.legal_moves:
+            return False
+        if any(self.board.is_capture(item) for item in self.board.legal_moves):
+            return self.board.is_capture(move)
+        return True
+
+    def _only_king(self, color: chess.Color) -> bool:
+        king = self.board.king(color)
+        if king is None:
+            return False
+        return chess.popcount(self.board.occupied_co[color]) == 1
 
     def _killstreak_ok(self, move: chess.Move) -> bool:
         """A normal legal move. A capture must leave that piece a second move.
@@ -930,6 +958,16 @@ class Game:
         if self.mode == "shrink":
             self._settle_shrink()
             return
+        if self.mode == "sacrifice":
+            white_bare = self._only_king(chess.WHITE)
+            black_bare = self._only_king(chess.BLACK)
+            if white_bare or black_bare:
+                if white_bare and black_bare:
+                    winner = None
+                else:
+                    winner = "white" if white_bare else "black"
+                self.over = {"reason": "sacrifice", "winner": winner, "resigned": None}
+                return
         board = self.board
         if self.mode == "killstreak":
             if self.streak is not None:
@@ -1083,6 +1121,10 @@ class Game:
         elif self.mode == "shrink":
             candidates = (
                 move for move in list(self.board.legal_moves) if self._shrink_ok(move)
+            )
+        elif self.mode == "sacrifice":
+            candidates = (
+                move for move in list(self.board.legal_moves) if self._sacrifice_ok(move)
             )
         elif self.mode == "puppet":
             if self.pending:

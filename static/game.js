@@ -438,7 +438,9 @@ function onPointerDown(event) {
   }
   shopPick = null;
   const piece = pieces[square];
-  const onlyListed = state.mode === "puppet" || (state.mode === "killstreak" && state.streak);
+  const onlyListed = state.mode === "puppet"
+    || state.mode === "sacrifice"
+    || (state.mode === "killstreak" && state.streak);
   const allowed = onlyListed
     ? Boolean(state.legal && state.legal[square] && state.legal[square].length)
     : isOwn(piece, state.yourColor);
